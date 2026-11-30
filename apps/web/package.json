@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
+    "test:sentry-privacy": "tsx --test src/lib/sentry/privacy.test.ts",
     "dev": "next dev",
     "build": "next build",
     "lint": "eslint . --max-warnings=0",
@@ -13,6 +14,7 @@
     "pilot:resolver-v2": "tsx --conditions=react-server --tsconfig tsconfig.json scripts/resolver-v2-retest.ts"
   },
   "dependencies": {
+    "@sentry/nextjs": "11.12.0",
     "@care/domain": "*",
     "@care/ui": "*",
     "@vercel/analytics": "^2.0.1",
