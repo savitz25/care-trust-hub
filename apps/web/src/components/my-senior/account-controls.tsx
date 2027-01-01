@@ -14,7 +14,11 @@ import { rememberReleasedAccount } from "@/lib/my-senior/account-tab";
 import { clearAccountPartition, isOpaqueAccountId } from "@/lib/my-senior/device-partition";
 import { runSeniorAccountDelete } from "@/lib/my-senior/account-delete-flow";
 import { loadState } from "@/lib/my-senior/storage";
-import { workspaceDeletionSeen } from "@/lib/my-senior/workspace-generation";
+import {
+  markWorkspaceDeletionSeen,
+  readWorkspaceGeneration,
+  workspaceDeletionSeen,
+} from "@/lib/my-senior/workspace-generation";
 import { recreateMySeniorWorkspace } from "@/lib/my-senior/sync";
 import { useMySenior } from "@/components/my-senior/my-senior-provider";
 
@@ -64,7 +68,16 @@ export function AccountControls() {
     try {
       const result = await runSeniorAccountDelete(() => deleteSeniorAccountAction(accountId));
       if (!result.ok) {
-        setMessage("This account was not deleted.");
+        if (result.error === "delete_partial") {
+          markWorkspaceDeletionSeen(accountId, readWorkspaceGeneration(accountId) + 1);
+          clearAccountPartition(localStorage, accountId);
+          window.dispatchEvent(new Event("sth-my-senior-store"));
+          setMessage(
+            "Deletion was only partly completed. Cloud research was cleared, and the account was not fully deleted.",
+          );
+        } else {
+          setMessage("This account was not deleted.");
+        }
         setArmed(false);
         return;
       }

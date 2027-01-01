@@ -26,10 +26,40 @@ const db = {
   holdWrite: null as null | Promise<void>,
 };
 
+const adminState = {
+  createFails: false,
+  getUserFails: false,
+  gate3Fails: false,
+};
+
+vi.mock("@/lib/supabase/admin", () => ({
+  createAdminClient: () => {
+    if (adminState.createFails) throw new Error("admin missing");
+    return {
+      auth: {
+        admin: {
+          getUserById: async () =>
+            adminState.getUserFails
+              ? { data: { user: null }, error: { message: "admin_unreadable" } }
+              : { data: { user: { id: ACCOUNT_A } }, error: null },
+        },
+      },
+    };
+  },
+}));
+
+vi.mock("@/lib/my-senior/linking/linked-account-deletion", () => ({
+  deleteLinkedConsumerAccount: async () => {
+    if (adminState.gate3Fails) throw new Error("delete_user_failed");
+    return { deleted: true, tombstoned: true };
+  },
+}));
+
 vi.mock("@/lib/supabase/server", () => ({
   createClientIfConfigured: async () => ({
     auth: {
       getUser: async () => ({ data: { user: { id: ACCOUNT_A } } }),
+      signOut: async () => ({ error: null }),
     },
     rpc: async (name: string, args?: { p_payload?: unknown; p_expected_generation?: number }) => {
       if (db.holdWrite && name === "senior_save_workspace") await db.holdWrite;
@@ -144,6 +174,9 @@ beforeEach(() => {
   resetMySeniorCloudPushGate();
   db.row = null;
   db.holdWrite = null;
+  adminState.createFails = false;
+  adminState.getUserFails = false;
+  adminState.gate3Fails = false;
   handleSeniorAuthIdentity(ACCOUNT_A);
 });
 
@@ -177,9 +210,37 @@ describe("real workspace delete action", () => {
     const action = readFileSync(path.join(process.cwd(), "src/actions/account.ts"), "utf8");
     expect(action).toContain('rpc("senior_save_workspace"');
     expect(action).toContain('rpc("senior_delete_workspace"');
+    expect(action.indexOf("createAdminClient")).toBeLessThan(
+      action.indexOf('rpc("senior_delete_workspace"'),
+    );
     expect(action).not.toMatch(
       /from\(WORKSPACE_TABLE\)[\s\S]{0,80}\.(insert|upsert|update|delete)\(/,
     );
+  });
+
+  it("an unavailable admin client leaves the workspace row untouched", async () => {
+    expect((await upsertSeniorWorkspaceAction(ACCOUNT_A, state(["015009"]), 0)).ok).toBe(true);
+    const before = structuredClone(db.row);
+    adminState.createFails = true;
+    const deleted = await deleteSeniorAccountAction(ACCOUNT_A);
+    expect(deleted).toEqual({ ok: false, error: "delete_failed" });
+    expect(db.row).toEqual(before);
+    expect(db.row?.deleted_at).toBeNull();
+    expect((db.row?.payload as { shortlist?: string[] }).shortlist).toEqual(["015009"]);
+  });
+
+  it("a partial Gate 3 delete action keeps the generation tombstone and rejects a later save", async () => {
+    expect((await upsertSeniorWorkspaceAction(ACCOUNT_A, state(["015009"]), 0)).ok).toBe(true);
+    adminState.gate3Fails = true;
+    const deleted = await deleteSeniorAccountAction(ACCOUNT_A);
+    expect(deleted).toEqual({ ok: false, error: "delete_partial" });
+    expect(db.row?.deleted_at).toBeTruthy();
+    expect(db.row?.deletion_generation).toBe(1);
+    expect(db.row?.payload).toEqual({});
+    const stale = await upsertSeniorWorkspaceAction(ACCOUNT_A, state(["015009"]), 0);
+    expect(stale.ok).toBe(false);
+    expect(db.row?.payload).toEqual({});
+    expect((db.row?.payload as { shortlist?: string[] }).shortlist ?? []).not.toContain("015009");
   });
 
   it("a concurrent in-flight save loses to the delete marker", async () => {

@@ -10,7 +10,12 @@ import {
 import { cloudTableAbsent, cloudWriteDecision } from "@/lib/my-senior/account-upload";
 import { WORKSPACE_TABLE, type MySeniorState } from "@/lib/my-senior/types";
 import { isWorkspaceTombstone } from "@/lib/my-senior/workspace-tombstone";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClientIfConfigured } from "@/lib/supabase/server";
+import {
+  deleteLinkedConsumerAccount,
+  type LinkedDeletionAdmin,
+} from "@/lib/my-senior/linking/linked-account-deletion";
 
 type Denied = {
   ok: false;
@@ -19,6 +24,7 @@ type Denied = {
     | "account_mismatch"
     | "export_read_failed"
     | "delete_failed"
+    | "delete_partial"
     | "stale_after_delete"
     | "upsert_failed"
     | "recreate_required";
@@ -99,12 +105,44 @@ export async function deleteSeniorAccountAction(
   const supabase = await createClientIfConfigured();
   if (!supabase) return { ok: false, error: "Sign in required" };
 
+  // Validate the service-role client before any destructive write. A missing
+  // admin client must leave the workspace row untouched.
+  let admin;
+  try {
+    admin = createAdminClient();
+    const checked = await admin.auth.admin.getUserById(session.userId);
+    if (checked.error || !checked.data.user) {
+      return { ok: false, error: "delete_failed" };
+    }
+  } catch {
+    return { ok: false, error: "delete_failed" };
+  }
+
+  // senior_delete_workspace atomically bumps the deletion generation and
+  // clears the payload. Do not upsert the table directly.
   const removed = await supabase.rpc("senior_delete_workspace");
   if (removed.error && !cloudTableAbsent(removed.error)) {
     return { ok: false, error: "delete_failed" };
   }
+
+  // Saved-row FKs on auth.users cascade. The specialist-identity FK does not:
+  // consumer_identity_links.senior_user_id is ON DELETE RESTRICT and must stay
+  // that way. deleteLinkedConsumerAccount tombstones the link before deleteUser.
+  // The workspace tombstone stays until the auth user is deleted. SQL drafts
+  // db/drafts/senior-ask-linking-*-NOT-APPLIED.sql must be applied before this
+  // change is used against a database. This file does not apply them.
+  try {
+    await deleteLinkedConsumerAccount(
+      admin as unknown as LinkedDeletionAdmin,
+      session.userId,
+      new Date().toISOString(),
+    );
+  } catch {
+    return { ok: false, error: "delete_partial" };
+  }
+  await supabase.auth.signOut();
   await markAccountPlanRelease();
-  return { ok: true, cloud: removed.error ? "absent" : "present" };
+  return { ok: true, cloud: "present" };
 }
 
 export async function upsertSeniorWorkspaceAction(

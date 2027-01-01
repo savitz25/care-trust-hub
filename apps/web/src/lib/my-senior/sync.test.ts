@@ -371,6 +371,40 @@ describe("account cloud sync", () => {
     expect(cloud.upserts).toHaveLength(1);
   });
 
+  it("a partial Gate 3 deletion keeps pushes blocked until an explicit recreate", async () => {
+    vi.useFakeTimers();
+    handleSeniorAuthIdentity(ACCOUNT_A);
+    registerMySeniorCloudPush((userId, state) => {
+      scheduleMySeniorCloudPush(userId, state);
+    });
+    saveFacility("015009");
+    const stale = loadState();
+    bumpAccountEpoch();
+    const quiesce = quiesceMySeniorCloudPushForDelete();
+    await vi.advanceTimersByTimeAsync(1000);
+    await quiesce;
+    cloud.generation = 1;
+    cloud.deletedAt = "2026-06-01T00:00:01.000Z";
+    cloud.payload = {} as typeof cloud.payload;
+    markWorkspaceDeletionSeen(ACCOUNT_A, 1);
+    finishMySeniorCloudPushDelete();
+    const queued = await pushMySeniorWorkspace(ACCOUNT_A, stale);
+    expect(queued).toBe("skipped");
+    expect(cloud.upserts).toHaveLength(0);
+    expect(cloud.deletedAt).toBeTruthy();
+    resetMySeniorCloudPushGate();
+    markWorkspaceDeletionSeen(ACCOUNT_A, 1);
+    const otherTab = await pushMySeniorWorkspace(ACCOUNT_A, stale);
+    expect(otherTab).toBe("skipped");
+    expect(cloud.upserts).toHaveLength(0);
+    saveFacility("055223");
+    await vi.advanceTimersByTimeAsync(800);
+    expect(cloud.upserts).toHaveLength(0);
+    expect(await recreateMySeniorWorkspace(ACCOUNT_A)).toBe("ok");
+    expect(cloud.upserts).toHaveLength(1);
+    expect(cloud.deletedAt).toBeNull();
+  });
+
   it("the server guard rejects a post-delete upsert from another tab", async () => {
     handleSeniorAuthIdentity(ACCOUNT_A);
     saveFacility("015009");
