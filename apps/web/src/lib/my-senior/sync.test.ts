@@ -4,11 +4,17 @@ import { handleSeniorAuthIdentity } from "./account-tab";
 import { accountShortlistKey } from "./device-partition";
 import { markIdentityCheckFinished } from "./plan-owner";
 import { clearPendingWrites } from "./pending-writes";
-import { loadState, registerMySeniorCloudPush, setMySeniorStorageIdentity } from "./storage";
+import {
+  loadState,
+  registerMySeniorCloudPush,
+  replaceStateFromRemote,
+  setMySeniorStorageIdentity,
+} from "./storage";
 import { pullMySeniorWorkspace, scheduleMySeniorCloudPush } from "./sync";
 import { SHORTLIST_GUEST_KEY, accountUpdatedAtKey } from "./types";
 
 const ACCOUNT_A = "11111111-1111-4111-8111-111111111111";
+const ACCOUNT_B = "22222222-2222-4222-8222-222222222222";
 
 const cloud = {
   payload: null as null | {
@@ -22,6 +28,7 @@ const cloud = {
     payload: { updatedAt?: string; shortlist?: string[] };
     client_updated_at: string;
   }>,
+  hold: null as null | (() => void),
 };
 
 vi.mock("@/lib/supabase/client", () => ({
@@ -29,12 +36,27 @@ vi.mock("@/lib/supabase/client", () => ({
     from: () => ({
       select: () => ({
         eq: () => ({
-          maybeSingle: async () => ({
-            data: cloud.payload
-              ? { payload: cloud.payload, client_updated_at: cloud.clientUpdatedAt }
-              : null,
-            error: null,
-          }),
+          maybeSingle: async () => {
+            if (cloud.hold) {
+              await new Promise<void>((resolve) => {
+                const release = cloud.hold;
+                cloud.hold = () => {
+                  release?.();
+                  resolve();
+                };
+              });
+            }
+            return {
+              data: cloud.payload
+                ? {
+                    payload: cloud.payload,
+                    client_updated_at: cloud.clientUpdatedAt,
+                    user_id: cloud.payload.owner,
+                  }
+                : null,
+              error: null,
+            };
+          },
         }),
       }),
       upsert: async (row: {
@@ -59,6 +81,7 @@ function reset() {
   cloud.payload = null;
   cloud.clientUpdatedAt = "";
   cloud.upserts = [];
+  cloud.hold = null;
 }
 
 beforeEach(reset);
@@ -118,5 +141,59 @@ describe("account cloud sync", () => {
     expect(cloud.upserts[0]?.client_updated_at).toBe(after);
     expect(cloud.upserts[0]?.payload.shortlist).toContain("015009");
     expect(cloud.upserts[0]?.payload.updatedAt).toBe(after);
+  });
+
+  it("an in-flight pull for A is discarded after a switch to B", async () => {
+    handleSeniorAuthIdentity(ACCOUNT_A);
+    handleSeniorAuthIdentity(ACCOUNT_B);
+    saveFacility("055223");
+    const before = localStorage.getItem(accountShortlistKey(ACCOUNT_B));
+    handleSeniorAuthIdentity(ACCOUNT_A);
+    cloud.payload = {
+      shortlist: ["015009"],
+      workspace: { version: "senior-family-workspace-v1", entries: [] },
+      owner: ACCOUNT_A,
+      updatedAt: "2026-06-01T00:00:00.000Z",
+    };
+    cloud.clientUpdatedAt = "2026-06-01T00:00:00.000Z";
+    cloud.hold = () => {};
+    const pull = pullMySeniorWorkspace(ACCOUNT_A);
+    await Promise.resolve();
+    handleSeniorAuthIdentity(ACCOUNT_B);
+    cloud.hold?.();
+    const result = await pull;
+    expect(result).toBe("skipped");
+    expect(localStorage.getItem(accountShortlistKey(ACCOUNT_B))).toBe(before);
+    expect(listSavedFacilities()).toEqual(["055223"]);
+    expect(listSavedFacilities()).not.toContain("015009");
+    expect(localStorage.getItem(accountShortlistKey(ACCOUNT_A)) ?? "").not.toContain("055223");
+  });
+
+  it("a payload owned by another user is rejected", async () => {
+    handleSeniorAuthIdentity(ACCOUNT_A);
+    saveFacility("055223");
+    expect(
+      replaceStateFromRemote(ACCOUNT_A, {
+        version: 1,
+        shortlist: ["015009"],
+        workspace: { version: "senior-family-workspace-v1", entries: [] },
+        owner: ACCOUNT_B,
+        updatedAt: "2026-06-01T00:00:00.000Z",
+      }),
+    ).toBe(false);
+    expect(listSavedFacilities()).toEqual(["055223"]);
+  });
+
+  it("a push scheduled for A is dropped after a switch to B", async () => {
+    vi.useFakeTimers();
+    handleSeniorAuthIdentity(ACCOUNT_A);
+    saveFacility("015009");
+    scheduleMySeniorCloudPush(ACCOUNT_A, loadState());
+    handleSeniorAuthIdentity(ACCOUNT_B);
+    saveFacility("055223");
+    await vi.advanceTimersByTimeAsync(800);
+    expect(cloud.upserts).toHaveLength(0);
+    expect(localStorage.getItem(accountShortlistKey(ACCOUNT_B))).toContain("055223");
+    expect(localStorage.getItem(accountShortlistKey(ACCOUNT_B)) ?? "").not.toContain("015009");
   });
 });

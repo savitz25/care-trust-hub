@@ -6,7 +6,8 @@
  */
 
 import { cloudTableAbsent, workspaceEligibleForCloud } from "@/lib/my-senior/account-upload";
-import { isOpaqueAccountId } from "@/lib/my-senior/device-partition";
+import { activeAccountPartition, isOpaqueAccountId } from "@/lib/my-senior/device-partition";
+import { readAccountEpoch } from "@/lib/my-senior/plan-owner";
 import {
   getMySeniorStorageUserId,
   getStateMaxUpdatedAt,
@@ -34,9 +35,19 @@ function asWorkspacePayload(raw: unknown): MySeniorState | null {
   return state;
 }
 
+function syncStillBound(userId: string, epoch: string): boolean {
+  return (
+    getMySeniorStorageUserId() === userId &&
+    activeAccountPartition() === userId &&
+    readAccountEpoch() === epoch
+  );
+}
+
 export async function pullMySeniorWorkspace(userId: string): Promise<SyncPullResult> {
   if (!isOpaqueAccountId(userId)) return "skipped";
   if (getMySeniorStorageUserId() !== userId) return "skipped";
+  const expectedUserId = userId;
+  const epoch = readAccountEpoch();
 
   const supabase = createBrowserSupabaseClient();
   if (!supabase) return "skipped";
@@ -44,14 +55,17 @@ export async function pullMySeniorWorkspace(userId: string): Promise<SyncPullRes
   try {
     const { data, error } = await supabase
       .from(WORKSPACE_TABLE)
-      .select("payload, client_updated_at")
-      .eq("user_id", userId)
+      .select("payload, client_updated_at, user_id")
+      .eq("user_id", expectedUserId)
       .maybeSingle();
+
+    if (!syncStillBound(expectedUserId, epoch)) return "skipped";
 
     if (error) {
       if (cloudTableAbsent(error)) return "skipped";
       return "error";
     }
+    if (data?.user_id && data.user_id !== expectedUserId) return "skipped";
 
     const local = loadState();
     const localTs = getStateMaxUpdatedAt(local);
@@ -60,6 +74,7 @@ export async function pullMySeniorWorkspace(userId: string): Promise<SyncPullRes
 
     if (remotePayload && remoteTs && (!localTs || remoteTs > localTs)) {
       const ok = replaceStateFromRemote(
+        expectedUserId,
         { ...remotePayload, updatedAt: remotePayload.updatedAt || remoteTs },
         remoteTs,
       );
@@ -68,6 +83,7 @@ export async function pullMySeniorWorkspace(userId: string): Promise<SyncPullRes
 
     if (isMySeniorStateEmpty(local) && remotePayload) {
       const ok = replaceStateFromRemote(
+        expectedUserId,
         { ...remotePayload, updatedAt: remotePayload.updatedAt || remoteTs },
         remoteTs || remotePayload.updatedAt,
       );
@@ -90,11 +106,10 @@ export async function pullMySeniorWorkspace(userId: string): Promise<SyncPullRes
 export async function pushMySeniorWorkspace(
   userId: string,
   state?: MySeniorState,
+  epoch: string = readAccountEpoch(),
 ): Promise<SyncPushResult> {
   if (!isOpaqueAccountId(userId)) return "skipped";
-  if (getMySeniorStorageUserId() && getMySeniorStorageUserId() !== userId) {
-    return "skipped";
-  }
+  if (!syncStillBound(userId, epoch)) return "skipped";
 
   const supabase = createBrowserSupabaseClient();
   if (!supabase) return "skipped";
@@ -128,9 +143,11 @@ let pushTimer: ReturnType<typeof setTimeout> | null = null;
 
 export function scheduleMySeniorCloudPush(userId: string, state: MySeniorState): void {
   if (!userId) return;
+  const epoch = readAccountEpoch();
   if (pushTimer) clearTimeout(pushTimer);
   pushTimer = setTimeout(() => {
     pushTimer = null;
-    void pushMySeniorWorkspace(userId, state);
+    if (!syncStillBound(userId, epoch)) return;
+    void pushMySeniorWorkspace(userId, state, epoch);
   }, 800);
 }

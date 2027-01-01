@@ -205,6 +205,35 @@ describe("shared-browser privacy", () => {
     expect(localStorage.getItem(WORKSPACE_GUEST_KEY) ?? "").not.toContain("Pending tab note");
   });
 
+  it("a pending guest flush merges into existing guest research", () => {
+    handleSeniorAuthIdentity(null);
+    saveFacility("155805");
+    addFacilityToWorkspace("015009");
+    updateFacilityWorkspaceAnnotation("015009", {
+      notes: "Keep guest note",
+      quotedAmount: 100,
+      quotedCadence: "monthly",
+    });
+    sessionStorage.clear();
+    clearPendingWrites();
+    setMySeniorStorageIdentity(null);
+    markIdentityCheckPending();
+    saveFacility("055223");
+    addFacilityToWorkspace("055223");
+    updateFacilityWorkspaceAnnotation("055223", { notes: "Pending note" });
+    addFacilityToWorkspace("015009");
+    updateFacilityWorkspaceAnnotation("015009", { notes: "Pending wins" });
+    handleSeniorAuthIdentity(null);
+    expect(listSavedFacilities()).toEqual(["155805", "055223"]);
+    const entries = readFamilyWorkspace().entries;
+    const kept = entries.find((entry) => entry.id === "015009");
+    const added = entries.find((entry) => entry.id === "055223");
+    expect(kept?.notes).toBe("Pending wins");
+    expect(kept?.quotedAmount).toBe(100);
+    expect(kept?.quotedCadence).toBe("monthly");
+    expect(added?.notes).toBe("Pending note");
+  });
+
   it("signed-in unsave does not strip guest or unlabelled rows", () => {
     localStorage.setItem(SHORTLIST_GUEST_KEY, JSON.stringify(["155805"]));
     handleSeniorAuthIdentity(ACCOUNT_A);

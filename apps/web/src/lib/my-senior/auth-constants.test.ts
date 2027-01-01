@@ -32,10 +32,11 @@ describe("shortlist compatibility", () => {
     markIdentityCheckFinished();
     handleSeniorAuthIdentity(ACCOUNT_A);
     expect(
-      replaceStateFromRemote({
+      replaceStateFromRemote(ACCOUNT_A, {
         version: 1,
         shortlist: ["015009", 12, "", "055223"] as unknown as string[],
         workspace: { version: "senior-family-workspace-v1", entries: [] },
+        owner: ACCOUNT_A,
         updatedAt: "2026-06-01T00:00:00.000Z",
       }),
     ).toBe(true);

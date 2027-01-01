@@ -5,11 +5,17 @@
  * SSR-safe: empty on server. Quota errors fail soft.
  */
 
-import { emptyFamilyWorkspace } from "@care/domain";
+import {
+  emptyFamilyWorkspace,
+  FAMILY_WORKSPACE_MAX_FACILITIES,
+  type FamilyWorkspaceEntry,
+  type FamilyWorkspaceState,
+} from "@care/domain";
 import { workspaceEligibleForCloud } from "@/lib/my-senior/account-upload";
 import { pushAccountOverflow } from "@/lib/my-senior/account-overflow";
 import {
   accountStorageKey,
+  activeAccountPartition,
   isOpaqueAccountId,
   rememberAccountPartition,
 } from "@/lib/my-senior/device-partition";
@@ -33,8 +39,8 @@ import {
   writeGuestShortlist,
   writeGuestWorkspace,
 } from "@/lib/my-senior/session-storage";
-import { takePendingWrites } from "@/lib/my-senior/pending-writes";
-import { nowIso, type MySeniorState } from "@/lib/my-senior/types";
+import { takePendingWrites, type WorkspaceField } from "@/lib/my-senior/pending-writes";
+import { nowIso, SAVED_MAX, type MySeniorState } from "@/lib/my-senior/types";
 import { parseFamilyWorkspace } from "@care/domain";
 
 export const MY_SENIOR_CHANGE_EVENT = "sth-my-senior-store";
@@ -113,7 +119,7 @@ export function flushPendingAccountWrites(accountId: string | null): void {
   if (accountId) {
     const current = readAccountState(accountId);
     const shortlist = pending.shortlist
-      ? [...new Set([...current.shortlist, ...pending.shortlist])].slice(0, 10)
+      ? [...new Set([...current.shortlist, ...pending.shortlist])].slice(0, SAVED_MAX)
       : current.shortlist;
     const workspace = pending.workspace
       ? {
@@ -127,7 +133,7 @@ export function flushPendingAccountWrites(accountId: string | null): void {
                     pendingEntry.kind === entry.kind && pendingEntry.id === entry.id,
                 ),
             ),
-          ].slice(0, 5),
+          ].slice(0, FAMILY_WORKSPACE_MAX_FACILITIES),
         }
       : current.workspace;
     persistAccountBlob(accountId, {
@@ -139,8 +145,45 @@ export function flushPendingAccountWrites(accountId: string | null): void {
     });
     return;
   }
-  if (pending.shortlist) writeGuestShortlist(pending.shortlist);
-  if (pending.workspace) writeGuestWorkspace(pending.workspace);
+  const guest = readPersistedGuestState();
+  if (pending.shortlist) {
+    const merged = [...guest.shortlist];
+    for (const item of pending.shortlist) {
+      if (!merged.includes(item) && merged.length < SAVED_MAX) merged.push(item);
+    }
+    writeGuestShortlist(merged);
+  }
+  if (pending.workspace) {
+    writeGuestWorkspace(mergeGuestWorkspace(guest.workspace, pending.workspace, pending.workspaceTouches));
+  }
+}
+
+function mergeGuestWorkspace(
+  existing: FamilyWorkspaceState,
+  pending: FamilyWorkspaceState,
+  touches: Map<string, Set<WorkspaceField>>,
+): FamilyWorkspaceState {
+  const entries: FamilyWorkspaceEntry[] = existing.entries.map((entry) => ({ ...entry }));
+  for (const pendingEntry of pending.entries) {
+    const index = entries.findIndex(
+      (entry) => entry.kind === pendingEntry.kind && entry.id === pendingEntry.id,
+    );
+    if (index < 0) {
+      if (entries.length < FAMILY_WORKSPACE_MAX_FACILITIES) entries.push(pendingEntry);
+      continue;
+    }
+    const touched = touches.get(`${pendingEntry.kind}:${pendingEntry.id}`) ?? new Set<WorkspaceField>();
+    const current = entries[index];
+    entries[index] = {
+      ...current,
+      researchStage: touched.has("researchStage") ? pendingEntry.researchStage : current.researchStage,
+      notes: touched.has("notes") ? pendingEntry.notes : current.notes,
+      visitNotes: touched.has("visitNotes") ? pendingEntry.visitNotes : current.visitNotes,
+      quotedAmount: touched.has("quotedAmount") ? pendingEntry.quotedAmount : current.quotedAmount,
+      quotedCadence: touched.has("quotedCadence") ? pendingEntry.quotedCadence : current.quotedCadence,
+    };
+  }
+  return { version: existing.version, entries };
 }
 
 /**
@@ -199,16 +242,26 @@ export function setMySeniorStorageIdentity(userId: string | null): {
   return { mode: next ? "signed_in" : "guest", seededFromGuest };
 }
 
-export function replaceStateFromRemote(raw: MySeniorState, remoteUpdatedAt?: string): boolean {
-  if (!isOpaqueAccountId(activeUserId)) return false;
+export function replaceStateFromRemote(
+  expectedUserId: string,
+  raw: MySeniorState,
+  remoteUpdatedAt?: string,
+): boolean {
+  if (!isOpaqueAccountId(expectedUserId)) return false;
+  if (activeUserId !== expectedUserId) return false;
+  if (activeAccountPartition() !== expectedUserId) return false;
+  const payloadOwner = raw.owner;
+  const payloadUserId = (raw as MySeniorState & { user_id?: unknown }).user_id;
+  if (payloadOwner !== expectedUserId) return false;
+  if (payloadUserId != null && payloadUserId !== expectedUserId) return false;
   const next: MySeniorState = {
     version: 1,
     shortlist: parseShortlist(JSON.stringify(Array.isArray(raw.shortlist) ? raw.shortlist : [])),
     workspace: parseFamilyWorkspace(JSON.stringify(raw.workspace ?? emptyFamilyWorkspace())),
-    owner: activeUserId,
+    owner: expectedUserId,
     updatedAt: remoteUpdatedAt || raw.updatedAt || "",
   };
-  const ok = persistAccountBlob(activeUserId, next);
+  const ok = persistAccountBlob(expectedUserId, next);
   if (ok) dispatchChange();
   return ok;
 }
