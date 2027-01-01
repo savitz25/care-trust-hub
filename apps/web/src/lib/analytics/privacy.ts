@@ -52,10 +52,11 @@ const FREE_TEXT_QUERY_KEYS = [
   "session",
   "file",
   "ccn",
+  "nonce",
 ] as const;
 
 const FREE_TEXT_QUERY_KEY_PATTERN =
-  /token|email|password|note|error|handoff|secret|otp|diagnos|symptom|medic|health|ssn|phone|comment|narrative|question|query|prompt/i;
+  /token|email|password|note|error|handoff|secret|otp|diagnos|symptom|medic|health|ssn|phone|comment|narrative|question|query|prompt|nonce/i;
 
 const STRUCTURED_VALUE = /^[A-Za-z0-9_.:~-]{1,120}$/;
 
@@ -105,6 +106,7 @@ const FORBIDDEN_EVENT_KEYS = [
   "error",
   "error_message",
   "error_description",
+  "nonce",
 ] as const;
 
 /** SDK fields. Stripping `token` makes posthog-js drop the event. */
@@ -310,7 +312,7 @@ export function sanitizePageviewProperties(
     if (isPosthogReservedKey(key)) continue;
     const lower = key.toLowerCase();
     if ((FORBIDDEN_EVENT_KEYS as readonly string[]).includes(lower)) delete properties[key];
-    else if (/email|password|token|ssn|phone|diagnos|symptom|medication/.test(lower)) {
+    else if (/email|password|token|ssn|phone|diagnos|symptom|medication|nonce/.test(lower)) {
       delete properties[key];
     }
   }
@@ -353,7 +355,7 @@ function scrubIdentityProperties(bag: Record<string, unknown>): void {
       delete bag[key];
       continue;
     }
-    if (/email|password|token|ssn|phone|secret|otp|authorization|cookie/.test(lower)) {
+    if (/email|password|token|ssn|phone|secret|otp|authorization|cookie|nonce/.test(lower)) {
       delete bag[key];
       continue;
     }
@@ -456,7 +458,7 @@ export function stripForbiddenProperties(
     const lower = key.toLowerCase();
     if (isPosthogReservedKey(key)) continue;
     if ((FORBIDDEN_EVENT_KEYS as readonly string[]).includes(lower)) continue;
-    if (/email|password|token|ssn|phone|diagnos|symptom|medication/.test(lower)) continue;
+    if (/email|password|token|ssn|phone|diagnos|symptom|medication|nonce/.test(lower)) continue;
     if (value === null || value === undefined || value === "") continue;
     if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
       cleaned[key] = value;
@@ -505,7 +507,7 @@ export function isSensitiveAnalyticsPropertyKey(key: string): boolean {
     lower === "searchterm"
   )
     return true;
-  return /email|password|token|ssn|phone|secret|otp|authorization|cookie|credential|^notes?$/.test(
+  return /email|password|token|ssn|phone|secret|otp|authorization|cookie|credential|^notes?$|nonce/.test(
     lower,
   );
 }

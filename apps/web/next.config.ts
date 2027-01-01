@@ -17,6 +17,13 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      {
+        source: "/api/specialist-identity/:path*",
+        headers: [
+          { key: "Cache-Control", value: "no-store" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+        ],
+      },
     ];
   },
 };
