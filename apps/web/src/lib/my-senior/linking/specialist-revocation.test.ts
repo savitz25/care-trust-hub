@@ -447,6 +447,42 @@ test("revoke succeeds with 200 when the handoffs table is missing, and other err
   assert.equal(otherResult.body.reason, "handoff_failed");
 });
 
+test("a does-not-exist message with a different or empty code still returns 503", async () => {
+  for (const [jti, error] of [
+    [
+      "handoff-p0001",
+      {
+        code: "P0001",
+        message: "referenced network_auth_handoffs session does not exist",
+      },
+    ],
+    [
+      "handoff-empty-code",
+      {
+        message: 'relation "public.network_auth_handoffs" does not exist',
+      },
+    ],
+    [
+      "handoff-schema-cache-text",
+      {
+        code: "57014",
+        message: "canceling statement; network_auth_handoffs schema cache timeout",
+      },
+    ],
+  ] as const) {
+    const state = harness(verifiedLink());
+    state.ports.invalidateHandoffs = async () => seniorHandoffInvalidationCount(null, error);
+    const result = await executeSpecialistRevocationFromRequest({
+      body: {},
+      verifier: async () => ({ ok: true, command: command({ jti }) }),
+      ports: state.ports,
+    });
+    assert.equal(result.status, 503);
+    assert.equal(result.body.ok, false);
+    assert.equal(result.body.reason, "handoff_failed");
+  }
+});
+
 test("a missing production verifier does not call revocation ports", async () => {
   let called = false;
   const ports: RevocationPorts = {

@@ -111,11 +111,7 @@ export function isMissingDbRelation(
   const message = error.message ?? "";
   const namesRelation = message.toLowerCase().includes(relation.toLowerCase());
   if (!namesRelation) return false;
-  return (
-    error.code === "42P01" ||
-    error.code === "PGRST205" ||
-    /does not exist|schema cache/i.test(message)
-  );
+  return error.code === "42P01" || error.code === "PGRST205";
 }
 
 /**
@@ -128,7 +124,7 @@ export function seniorHandoffInvalidationCount(
   error: { code?: string; message?: string } | null | undefined,
 ): number {
   if (error) {
-    if (isMissingDbRelation(error, "network_auth_handoffs")) return 0;
+    if (error.code === "42P01" || error.code === "PGRST205") return 0;
     throw error;
   }
   return Array.isArray(data) ? data.length : 0;
