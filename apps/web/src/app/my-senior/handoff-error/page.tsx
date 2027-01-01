@@ -27,10 +27,13 @@ export default async function MySeniorHandoffErrorPage({ searchParams }: Props) 
         <h1>{copy.title}</h1>
         <p className="lede">{copy.body}</p>
       </header>
-      <p>
-        <a href={ASK_MY_TRUSTHUB_URL}>Open My TrustHub on Ask Trust Hub</a>
-        {" · "}
-        <Link href="/my-senior">Sign in to {brand.publicName}</Link>
+      <p className="journey-next__actions">
+        <a className="button button--primary" href={ASK_MY_TRUSTHUB_URL}>
+          Open My TrustHub on Ask Trust Hub
+        </a>
+        <Link className="button button--secondary" href="/my-senior">
+          Sign in to {brand.publicName}
+        </Link>
       </p>
     </div>
   );
