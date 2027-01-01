@@ -14,7 +14,10 @@ import { rememberReleasedAccount } from "@/lib/my-senior/account-tab";
 import { clearAccountPartition, isOpaqueAccountId } from "@/lib/my-senior/device-partition";
 import { bumpAccountEpoch } from "@/lib/my-senior/plan-owner";
 import { loadState } from "@/lib/my-senior/storage";
-import { blockMySeniorCloudPushUntilEdit } from "@/lib/my-senior/sync";
+import {
+  finishMySeniorCloudPushDelete,
+  quiesceMySeniorCloudPushForDelete,
+} from "@/lib/my-senior/sync";
 import { useMySenior } from "@/components/my-senior/my-senior-provider";
 
 export function AccountControls() {
@@ -60,16 +63,17 @@ export function AccountControls() {
 
   async function onDelete() {
     if (!accountId) return;
+    bumpAccountEpoch();
+    await quiesceMySeniorCloudPushForDelete();
     const result = await deleteSeniorAccountAction(accountId);
+    finishMySeniorCloudPushDelete();
     if (!result.ok) {
       setMessage("This account was not deleted.");
       setArmed(false);
       return;
     }
     rememberReleasedAccount(accountId);
-    blockMySeniorCloudPushUntilEdit();
     clearAccountPartition(localStorage, accountId);
-    bumpAccountEpoch();
     window.dispatchEvent(new Event("sth-my-senior-store"));
     setArmed(false);
     setMessage("Research for this account was deleted on this device.");

@@ -16,6 +16,7 @@ import {
   replaceStateFromRemote,
 } from "@/lib/my-senior/storage";
 import { WORKSPACE_TABLE, type MySeniorState } from "@/lib/my-senior/types";
+import { isWorkspaceTombstone } from "@/lib/my-senior/workspace-tombstone";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 
 export type SyncPullResult =
@@ -69,7 +70,8 @@ export async function pullMySeniorWorkspace(userId: string): Promise<SyncPullRes
 
     const local = loadState();
     const localTs = getStateMaxUpdatedAt(local);
-    const remotePayload = data ? asWorkspacePayload(data.payload) : null;
+    const remotePayload =
+      data && !isWorkspaceTombstone(data.payload) ? asWorkspacePayload(data.payload) : null;
     const remoteTs = typeof data?.client_updated_at === "string" ? data.client_updated_at : "";
 
     if (remotePayload && remoteTs && (!localTs || remoteTs > localTs)) {
@@ -103,44 +105,44 @@ export async function pullMySeniorWorkspace(userId: string): Promise<SyncPullRes
   }
 }
 
+let inFlightPush: Promise<SyncPushResult> | null = null;
+
 export async function pushMySeniorWorkspace(
   userId: string,
   state?: MySeniorState,
   epoch: string = readAccountEpoch(),
 ): Promise<SyncPushResult> {
   if (!isOpaqueAccountId(userId)) return "skipped";
-  if (pushBlockedUntilEdit || !syncStillBound(userId, epoch)) return "skipped";
-
-  const supabase = createBrowserSupabaseClient();
-  if (!supabase) return "skipped";
+  if (pushBlockedUntilEdit || deleteInProgress || !syncStillBound(userId, epoch)) return "skipped";
 
   const payload = state ?? loadState();
   if (!workspaceEligibleForCloud(payload.owner, userId)) return "skipped";
   const clientUpdatedAt = getStateMaxUpdatedAt(payload) || new Date().toISOString();
 
-  try {
-    const { error } = await supabase.from(WORKSPACE_TABLE).upsert(
-      {
-        user_id: userId,
-        payload,
-        client_updated_at: clientUpdatedAt,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "user_id" },
-    );
-
-    if (error) {
-      if (cloudTableAbsent(error)) return "skipped";
+  const run = (async (): Promise<SyncPushResult> => {
+    try {
+      const { upsertSeniorWorkspaceAction } = await import("@/actions/account");
+      const result = await upsertSeniorWorkspaceAction(userId, payload, clientUpdatedAt);
+      if (!result.ok) {
+        if (result.error === "stale_after_delete") return "skipped";
+        return "error";
+      }
+      return "ok";
+    } catch {
       return "error";
     }
-    return "ok";
-  } catch {
-    return "error";
+  })();
+  inFlightPush = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlightPush === run) inFlightPush = null;
   }
 }
 
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let pushBlockedUntilEdit = false;
+let deleteInProgress = false;
 
 export function cancelMySeniorCloudPush(): void {
   if (pushTimer) {
@@ -154,22 +156,39 @@ export function blockMySeniorCloudPushUntilEdit(): void {
   pushBlockedUntilEdit = true;
 }
 
+export async function quiesceMySeniorCloudPushForDelete(): Promise<void> {
+  deleteInProgress = true;
+  blockMySeniorCloudPushUntilEdit();
+  if (inFlightPush) await inFlightPush;
+}
+
+export function finishMySeniorCloudPushDelete(): void {
+  deleteInProgress = false;
+  pushBlockedUntilEdit = true;
+}
+
+export async function waitForMySeniorCloudPush(): Promise<void> {
+  if (inFlightPush) await inFlightPush;
+}
+
 export function resetMySeniorCloudPushGate(): void {
   if (pushTimer) {
     clearTimeout(pushTimer);
     pushTimer = null;
   }
   pushBlockedUntilEdit = false;
+  deleteInProgress = false;
+  inFlightPush = null;
 }
 
 export function scheduleMySeniorCloudPush(userId: string, state: MySeniorState): void {
-  if (!userId) return;
+  if (!userId || deleteInProgress) return;
   pushBlockedUntilEdit = false;
   const epoch = readAccountEpoch();
   if (pushTimer) clearTimeout(pushTimer);
   pushTimer = setTimeout(() => {
     pushTimer = null;
-    if (pushBlockedUntilEdit || !syncStillBound(userId, epoch)) return;
+    if (pushBlockedUntilEdit || deleteInProgress || !syncStillBound(userId, epoch)) return;
     void pushMySeniorWorkspace(userId, state, epoch);
   }, 800);
 }

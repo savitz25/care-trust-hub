@@ -12,10 +12,14 @@ import {
 } from "./storage";
 import {
   blockMySeniorCloudPushUntilEdit,
+  finishMySeniorCloudPushDelete,
   pullMySeniorWorkspace,
+  pushMySeniorWorkspace,
+  quiesceMySeniorCloudPushForDelete,
   resetMySeniorCloudPushGate,
   scheduleMySeniorCloudPush,
 } from "./sync";
+import { makeWorkspaceTombstone, staleWriteAfterDelete } from "./workspace-tombstone";
 import { bumpAccountEpoch } from "./plan-owner";
 import { clearAccountPartition } from "./device-partition";
 import { SHORTLIST_GUEST_KEY, accountUpdatedAtKey } from "./types";
@@ -36,7 +40,33 @@ const cloud = {
     client_updated_at: string;
   }>,
   hold: null as null | (() => void),
+  holdUpsert: null as null | Promise<void>,
+  releaseUpsert: null as null | (() => void),
+  upsertStarted: false,
 };
+
+vi.mock("@/actions/account", () => ({
+  upsertSeniorWorkspaceAction: async (
+    _userId: string,
+    payload: { shortlist?: string[]; updatedAt?: string },
+    clientUpdatedAt: string,
+  ) => {
+    cloud.upsertStarted = true;
+    if (cloud.holdUpsert) await cloud.holdUpsert;
+    if (
+      staleWriteAfterDelete(
+        cloud.payload ? { payload: cloud.payload, client_updated_at: cloud.clientUpdatedAt } : null,
+        clientUpdatedAt,
+      )
+    ) {
+      return { ok: false, error: "stale_after_delete" };
+    }
+    cloud.upserts.push({ payload, client_updated_at: clientUpdatedAt });
+    cloud.payload = payload as typeof cloud.payload;
+    cloud.clientUpdatedAt = clientUpdatedAt;
+    return { ok: true };
+  },
+}));
 
 vi.mock("@/lib/supabase/client", () => ({
   createBrowserSupabaseClient: () => ({
@@ -90,6 +120,9 @@ function reset() {
   cloud.clientUpdatedAt = "";
   cloud.upserts = [];
   cloud.hold = null;
+  cloud.holdUpsert = null;
+  cloud.releaseUpsert = null;
+  cloud.upsertStarted = false;
 }
 
 beforeEach(reset);
@@ -261,5 +294,66 @@ describe("account cloud sync", () => {
     expect(cloud.upserts).toHaveLength(1);
     expect(cloud.upserts[0]?.payload.shortlist).toContain("055223");
     expect((cloud.payload as { shortlist?: string[] } | null)?.shortlist).toContain("055223");
+  });
+
+  it("a timer push racing delete does not recreate the cloud row", async () => {
+    vi.useFakeTimers();
+    handleSeniorAuthIdentity(ACCOUNT_A);
+    registerMySeniorCloudPush((userId, state) => {
+      scheduleMySeniorCloudPush(userId, state);
+    });
+    saveFacility("015009");
+    const stale = loadState();
+    bumpAccountEpoch();
+    const quiesce = quiesceMySeniorCloudPushForDelete();
+    await vi.advanceTimersByTimeAsync(1000);
+    await quiesce;
+    const tombstone = makeWorkspaceTombstone(ACCOUNT_A, "2026-06-01T00:00:01.000Z");
+    cloud.payload = tombstone as unknown as typeof cloud.payload;
+    cloud.clientUpdatedAt = tombstone.deletedAt;
+    finishMySeniorCloudPushDelete();
+    const stalePush = await pushMySeniorWorkspace(ACCOUNT_A, stale);
+    expect(stalePush).toBe("skipped");
+    expect(cloud.upserts).toHaveLength(0);
+    expect((cloud.payload as { deleted?: boolean } | null)?.deleted).toBe(true);
+  });
+
+  it("an in-flight push during delete is awaited and then tombstoned", async () => {
+    handleSeniorAuthIdentity(ACCOUNT_A);
+    saveFacility("015009");
+    const state = loadState();
+    cloud.holdUpsert = new Promise<void>((resolve) => {
+      cloud.releaseUpsert = resolve;
+    });
+    const push = pushMySeniorWorkspace(ACCOUNT_A, state);
+    await vi.waitFor(() => {
+      expect(cloud.upsertStarted).toBe(true);
+    });
+    bumpAccountEpoch();
+    const quiesce = quiesceMySeniorCloudPushForDelete();
+    cloud.releaseUpsert?.();
+    await push;
+    await quiesce;
+    expect(cloud.upserts).toHaveLength(1);
+    const tombstone = makeWorkspaceTombstone(ACCOUNT_A, "2026-06-01T00:00:01.000Z");
+    cloud.payload = tombstone as unknown as typeof cloud.payload;
+    cloud.clientUpdatedAt = tombstone.deletedAt;
+    finishMySeniorCloudPushDelete();
+    expect((cloud.payload as { deleted?: boolean }).deleted).toBe(true);
+    expect(cloud.upserts).toHaveLength(1);
+  });
+
+  it("the server guard rejects a post-delete upsert from another tab", async () => {
+    handleSeniorAuthIdentity(ACCOUNT_A);
+    saveFacility("015009");
+    const stale = { ...loadState(), updatedAt: "2026-06-01T00:00:00.000Z" };
+    const tombstone = makeWorkspaceTombstone(ACCOUNT_A, "2026-06-01T00:00:01.000Z");
+    cloud.payload = tombstone as unknown as typeof cloud.payload;
+    cloud.clientUpdatedAt = tombstone.deletedAt;
+    const result = await pushMySeniorWorkspace(ACCOUNT_A, stale);
+    expect(result).toBe("skipped");
+    expect(cloud.upserts).toHaveLength(0);
+    expect((cloud.payload as { deleted?: boolean }).deleted).toBe(true);
+    expect((cloud.payload as { shortlist?: string[] }).shortlist ?? []).not.toContain("015009");
   });
 });
