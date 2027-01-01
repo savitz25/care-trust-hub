@@ -81,6 +81,7 @@ export function clearAccountPartition(
 ): void {
   if (!isOpaqueAccountId(accountId)) throw new Error("partition_rejected");
   storage.removeItem(accountStorageKey(accountId));
+  storage.removeItem(`${accountStorageKey(accountId)}:updatedAt`);
   storage.removeItem(accountShortlistKey(accountId));
   storage.removeItem(accountWorkspaceKey(accountId));
   storage.removeItem(controlStorageKey(ACCOUNT_OVERFLOW_KEY, accountId));

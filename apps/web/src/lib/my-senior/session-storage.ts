@@ -17,7 +17,7 @@ import {
   WORKSPACE_GUEST_KEY,
   WORKSPACE_OWNER_KEY,
   SAVED_MAX,
-  nowIso,
+  accountUpdatedAtKey,
   type MySeniorState,
 } from "@/lib/my-senior/types";
 import {
@@ -27,20 +27,24 @@ import {
   isOpaqueAccountId,
 } from "@/lib/my-senior/device-partition";
 import { identityCheckFinished, normalizePlanOwner } from "@/lib/my-senior/plan-owner";
-
-const CCN = /^[A-Z0-9]{6}$/;
+import {
+  identityWritesHeld,
+  pendingWorkspaceOrEmpty,
+  readPendingShortlist,
+} from "@/lib/my-senior/pending-writes";
 
 function isBrowser(): boolean {
   return typeof window !== "undefined";
 }
 
+/** Keep any stored string so older non-CCN shortlist entries stay readable. New saves still require a CCN. */
 export function parseShortlist(raw: string | null): string[] {
   try {
     const parsed = JSON.parse(raw ?? "[]");
     return Array.isArray(parsed)
       ? [
           ...new Set(
-            parsed.filter((item): item is string => typeof item === "string" && CCN.test(item)),
+            parsed.filter((item): item is string => typeof item === "string" && item.length > 0),
           ),
         ].slice(0, SAVED_MAX)
       : [];
@@ -85,6 +89,7 @@ export function clearGuestOwnerLabels(): void {
 
 export function readGuestShortlist(): string[] {
   if (!isBrowser()) return [];
+  if (identityWritesHeld()) return readPendingShortlist() ?? [];
   try {
     return parseShortlist(localStorage.getItem(SHORTLIST_GUEST_KEY));
   } catch {
@@ -94,6 +99,7 @@ export function readGuestShortlist(): string[] {
 
 export function readGuestWorkspace(): FamilyWorkspaceState {
   if (!isBrowser()) return emptyFamilyWorkspace();
+  if (identityWritesHeld()) return pendingWorkspaceOrEmpty();
   try {
     return parseFamilyWorkspace(localStorage.getItem(WORKSPACE_GUEST_KEY));
   } catch {
@@ -121,6 +127,7 @@ export function readAccountWorkspace(accountId: string): FamilyWorkspaceState {
 
 export function writeGuestShortlist(ccns: string[]): boolean {
   if (!isBrowser()) return false;
+  if (identityWritesHeld()) return false;
   try {
     localStorage.setItem(SHORTLIST_GUEST_KEY, JSON.stringify(ccns.slice(0, SAVED_MAX)));
     stampGuestOwner();
@@ -132,9 +139,29 @@ export function writeGuestShortlist(ccns: string[]): boolean {
 
 export function writeGuestWorkspace(state: FamilyWorkspaceState): boolean {
   if (!isBrowser()) return false;
+  if (identityWritesHeld()) return false;
   try {
     localStorage.setItem(WORKSPACE_GUEST_KEY, serializeFamilyWorkspace(state));
     stampGuestOwner();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function readAccountUpdatedAt(accountId: string): string {
+  if (!isBrowser() || !isOpaqueAccountId(accountId)) return "";
+  try {
+    return localStorage.getItem(accountUpdatedAtKey(accountId)) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function writeAccountUpdatedAt(accountId: string, updatedAt: string): boolean {
+  if (!isBrowser() || !isOpaqueAccountId(accountId) || !updatedAt) return false;
+  try {
+    localStorage.setItem(accountUpdatedAtKey(accountId), updatedAt);
     return true;
   } catch {
     return false;
@@ -164,10 +191,25 @@ export function writeAccountWorkspace(accountId: string, state: FamilyWorkspaceS
 export function readGuestState(): MySeniorState {
   return {
     version: 1,
-    shortlist: readGuestShortlist(),
-    workspace: readGuestWorkspace(),
+    shortlist: identityWritesHeld()
+      ? []
+      : parseShortlist(isBrowser() ? localStorage.getItem(SHORTLIST_GUEST_KEY) : null),
+    workspace: identityWritesHeld()
+      ? emptyFamilyWorkspace()
+      : parseFamilyWorkspace(isBrowser() ? localStorage.getItem(WORKSPACE_GUEST_KEY) : null),
+    owner: identityWritesHeld() ? undefined : readGuestOwner(),
+    updatedAt: "",
+  };
+}
+
+/** Claim reads the persisted guest keys, even while a pending overlay is held. */
+export function readPersistedGuestState(): MySeniorState {
+  return {
+    version: 1,
+    shortlist: parseShortlist(isBrowser() ? localStorage.getItem(SHORTLIST_GUEST_KEY) : null),
+    workspace: parseFamilyWorkspace(isBrowser() ? localStorage.getItem(WORKSPACE_GUEST_KEY) : null),
     owner: readGuestOwner(),
-    updatedAt: nowIso(),
+    updatedAt: "",
   };
 }
 
@@ -177,14 +219,15 @@ export function readAccountState(accountId: string): MySeniorState {
     shortlist: readAccountShortlist(accountId),
     workspace: readAccountWorkspace(accountId),
     owner: accountId,
-    updatedAt: nowIso(),
+    updatedAt: readAccountUpdatedAt(accountId),
   };
 }
 
 export function writeAccountState(accountId: string, state: MySeniorState): boolean {
   const shortlistOk = writeAccountShortlist(accountId, state.shortlist);
   const workspaceOk = writeAccountWorkspace(accountId, state.workspace);
-  return shortlistOk && workspaceOk;
+  const stampOk = state.updatedAt ? writeAccountUpdatedAt(accountId, state.updatedAt) : true;
+  return shortlistOk && workspaceOk && stampOk;
 }
 
 export function removeGuestResearch(): void {

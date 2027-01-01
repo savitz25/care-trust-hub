@@ -4,17 +4,20 @@
  * Guest research stays on "care-public-shortlist-v1": an array of CMS CCNs,
  * at most ten. Signed-in research stays on care-public-shortlist-v1:user:{uuid}.
  * Sign-out hides the account key and does not delete guest research.
+ * While auth is pending, writes are held and never land on the guest key.
  */
 import { activeAccountPartition } from "@/lib/my-senior/device-partition";
+import { identityWritesHeld, queuePendingShortlist } from "@/lib/my-senior/pending-writes";
 import {
   parseShortlist,
   readAccountShortlist,
   readGuestShortlist,
   writeAccountShortlist,
+  writeAccountUpdatedAt,
   writeGuestShortlist,
 } from "@/lib/my-senior/session-storage";
 import { notifySeniorStoreChange } from "@/lib/my-senior/storage";
-import { SAVED_MAX, SHORTLIST_GUEST_KEY } from "@/lib/my-senior/types";
+import { SAVED_MAX, SHORTLIST_GUEST_KEY, nowIso } from "@/lib/my-senior/types";
 
 export const SAVED_STORAGE_KEY = SHORTLIST_GUEST_KEY;
 export const SAVED_CHANGE_EVENT = "care-public-shortlist-change";
@@ -33,14 +36,20 @@ function read(): string[] {
 
 function write(ccns: string[]): boolean {
   try {
+    if (identityWritesHeld()) {
+      queuePendingShortlist(ccns);
+      notifySeniorStoreChange({ skipCloudPush: true });
+      return true;
+    }
     const accountId = activeAccountPartition();
     if (accountId) {
-      const ok = writeAccountShortlist(accountId, ccns);
+      const ok =
+        writeAccountShortlist(accountId, ccns) && writeAccountUpdatedAt(accountId, nowIso());
       if (ok) notifySeniorStoreChange();
       return ok;
     }
     const ok = writeGuestShortlist(ccns);
-    if (ok) notifySeniorStoreChange();
+    if (ok) notifySeniorStoreChange({ skipCloudPush: true });
     return ok;
   } catch {
     return false;

@@ -21,7 +21,8 @@ import {
   clearAccountPartition,
 } from "./device-partition";
 import { SHORTLIST_GUEST_KEY, SHORTLIST_OWNER_KEY, WORKSPACE_GUEST_KEY } from "./types";
-import { markIdentityCheckFinished } from "./plan-owner";
+import { markIdentityCheckFinished, markIdentityCheckPending } from "./plan-owner";
+import { clearPendingWrites } from "./pending-writes";
 import { registerMySeniorCloudPush, setMySeniorStorageIdentity } from "./storage";
 
 const ACCOUNT_A = "11111111-1111-4111-8111-111111111111";
@@ -30,6 +31,7 @@ const ACCOUNT_B = "22222222-2222-4222-8222-222222222222";
 function reset() {
   localStorage.clear();
   sessionStorage.clear();
+  clearPendingWrites();
   setMySeniorStorageIdentity(null);
   markIdentityCheckFinished();
 }
@@ -177,6 +179,30 @@ describe("shared-browser privacy", () => {
     expect(listSavedFacilities()).toContain("055223");
     handleSeniorAuthIdentity(null);
     expect(localStorage.getItem(SHORTLIST_GUEST_KEY)).toContain("155805");
+  });
+
+  it("a pending-tab save stays off the guest key and follows account A", () => {
+    sessionStorage.clear();
+    clearPendingWrites();
+    setMySeniorStorageIdentity(null);
+    markIdentityCheckPending();
+    saveFacility("015009");
+    addFacilityToWorkspace("015009");
+    updateFacilityWorkspaceAnnotation("015009", { notes: "Pending tab note" });
+    expect(localStorage.getItem(SHORTLIST_GUEST_KEY)).toBeNull();
+    expect(localStorage.getItem(WORKSPACE_GUEST_KEY)).toBeNull();
+    handleSeniorAuthIdentity(ACCOUNT_A);
+    expect(localStorage.getItem(SHORTLIST_GUEST_KEY)).toBeNull();
+    expect(localStorage.getItem(WORKSPACE_GUEST_KEY)).toBeNull();
+    expect(localStorage.getItem(accountShortlistKey(ACCOUNT_A))).toContain("015009");
+    expect(localStorage.getItem(accountWorkspaceKey(ACCOUNT_A))).toContain("Pending tab note");
+    expect(listSavedFacilities()).toContain("015009");
+    expect(readFamilyWorkspace().entries[0]?.notes).toBe("Pending tab note");
+    handleSeniorAuthIdentity(null);
+    expect(listSavedFacilities()).not.toContain("015009");
+    expect(readFamilyWorkspace().entries).toEqual([]);
+    expect(localStorage.getItem(SHORTLIST_GUEST_KEY) ?? "").not.toContain("015009");
+    expect(localStorage.getItem(WORKSPACE_GUEST_KEY) ?? "").not.toContain("Pending tab note");
   });
 
   it("signed-in unsave does not strip guest or unlabelled rows", () => {

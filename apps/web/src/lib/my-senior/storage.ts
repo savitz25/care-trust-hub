@@ -23,12 +23,19 @@ import {
 import { normalizePlanOwner, staleAccountWrite } from "@/lib/my-senior/plan-owner";
 import {
   isGuestStateEmpty,
+  parseShortlist,
   readAccountState,
   readGuestState,
+  readPersistedGuestState,
   removeGuestResearch,
   writeAccountState,
+  writeAccountUpdatedAt,
+  writeGuestShortlist,
+  writeGuestWorkspace,
 } from "@/lib/my-senior/session-storage";
+import { takePendingWrites } from "@/lib/my-senior/pending-writes";
 import { nowIso, type MySeniorState } from "@/lib/my-senior/types";
+import { parseFamilyWorkspace } from "@care/domain";
 
 export const MY_SENIOR_CHANGE_EVENT = "sth-my-senior-store";
 
@@ -81,13 +88,59 @@ export function getStateMaxUpdatedAt(state: MySeniorState): string {
 function persistAccountBlob(accountId: string, state: MySeniorState): boolean {
   if (!isBrowser()) return false;
   try {
-    const owned = { ...state, owner: accountId };
+    const owned = {
+      ...state,
+      owner: accountId,
+      shortlist: parseShortlist(JSON.stringify(state.shortlist ?? [])),
+      workspace: parseFamilyWorkspace(
+        typeof state.workspace === "string"
+          ? state.workspace
+          : JSON.stringify(state.workspace ?? emptyFamilyWorkspace()),
+      ),
+      updatedAt: state.updatedAt || nowIso(),
+    };
     if (!writeAccountState(accountId, owned)) return false;
     localStorage.setItem(accountStorageKey(accountId), JSON.stringify(owned));
     return true;
   } catch {
     return false;
   }
+}
+
+export function flushPendingAccountWrites(accountId: string | null): void {
+  const pending = takePendingWrites();
+  if (!pending.shortlist && !pending.workspace) return;
+  if (accountId) {
+    const current = readAccountState(accountId);
+    const shortlist = pending.shortlist
+      ? [...new Set([...current.shortlist, ...pending.shortlist])].slice(0, 10)
+      : current.shortlist;
+    const workspace = pending.workspace
+      ? {
+          version: current.workspace.version,
+          entries: [
+            ...pending.workspace.entries,
+            ...current.workspace.entries.filter(
+              (entry) =>
+                !pending.workspace!.entries.some(
+                  (pendingEntry) =>
+                    pendingEntry.kind === entry.kind && pendingEntry.id === entry.id,
+                ),
+            ),
+          ].slice(0, 5),
+        }
+      : current.workspace;
+    persistAccountBlob(accountId, {
+      version: 1,
+      shortlist,
+      workspace,
+      owner: accountId,
+      updatedAt: nowIso(),
+    });
+    return;
+  }
+  if (pending.shortlist) writeGuestShortlist(pending.shortlist);
+  if (pending.workspace) writeGuestWorkspace(pending.workspace);
 }
 
 /**
@@ -97,7 +150,7 @@ function persistAccountBlob(accountId: string, state: MySeniorState): boolean {
  */
 function claimGuestWorkspace(accountId: string): boolean {
   if (!isBrowser()) return false;
-  const guest = readGuestState();
+  const guest = readPersistedGuestState();
   if (guest.owner !== "guest" || isMySeniorStateEmpty(guest)) return false;
   const fingerprint = workspaceFingerprint(guest);
   if (importAttemptCompleted(accountId, fingerprint)) {
@@ -146,14 +199,14 @@ export function setMySeniorStorageIdentity(userId: string | null): {
   return { mode: next ? "signed_in" : "guest", seededFromGuest };
 }
 
-export function replaceStateFromRemote(raw: MySeniorState): boolean {
+export function replaceStateFromRemote(raw: MySeniorState, remoteUpdatedAt?: string): boolean {
   if (!isOpaqueAccountId(activeUserId)) return false;
   const next: MySeniorState = {
     version: 1,
-    shortlist: Array.isArray(raw.shortlist) ? raw.shortlist : [],
-    workspace: raw.workspace ?? emptyFamilyWorkspace(),
+    shortlist: parseShortlist(JSON.stringify(Array.isArray(raw.shortlist) ? raw.shortlist : [])),
+    workspace: parseFamilyWorkspace(JSON.stringify(raw.workspace ?? emptyFamilyWorkspace())),
     owner: activeUserId,
-    updatedAt: raw.updatedAt || nowIso(),
+    updatedAt: remoteUpdatedAt || raw.updatedAt || "",
   };
   const ok = persistAccountBlob(activeUserId, next);
   if (ok) dispatchChange();
@@ -207,6 +260,16 @@ export function saveState(
   return { ok: false, error: "guest_write_uses_existing_keys" };
 }
 
-export function notifySeniorStoreChange(): void {
+export function notifySeniorStoreChange(opts?: { skipCloudPush?: boolean }): void {
   dispatchChange();
+  if (opts?.skipCloudPush || !activeUserId || !cloudPushHandler) return;
+  const state = loadState();
+  if (workspaceEligibleForCloud(state.owner, activeUserId) && state.updatedAt) {
+    cloudPushHandler(activeUserId, state);
+  }
+}
+
+export function touchActiveAccountUpdatedAt(): void {
+  if (!activeUserId) return;
+  writeAccountUpdatedAt(activeUserId, nowIso());
 }

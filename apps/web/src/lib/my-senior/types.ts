@@ -21,6 +21,10 @@ export function mySeniorUserStoreKey(userId: string): string {
   return `${MY_SENIOR_STORE_KEY}:user:${userId}`;
 }
 
+export function accountUpdatedAtKey(userId: string): string {
+  return `${mySeniorUserStoreKey(userId)}:updatedAt`;
+}
+
 export function shortlistUserStoreKey(userId: string): string {
   return `${SHORTLIST_GUEST_KEY}:user:${userId}`;
 }

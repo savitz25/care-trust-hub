@@ -49,7 +49,9 @@ export function sanitizePostLoginPath(next: string | null | undefined): string {
     if (parsed.origin !== new URL(HUB_CANONICAL_ORIGIN).origin) {
       return MY_SENIOR_PATH;
     }
-    return `${parsed.pathname}${parsed.search}${parsed.hash}` || MY_SENIOR_PATH;
+    const path = `${parsed.pathname}${parsed.search}${parsed.hash}` || MY_SENIOR_PATH;
+    if (parsed.pathname.startsWith("//") || path.startsWith("//")) return MY_SENIOR_PATH;
+    return path;
   } catch {
     return MY_SENIOR_PATH;
   }

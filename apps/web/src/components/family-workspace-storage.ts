@@ -18,14 +18,17 @@ import {
   type WorkspaceProviderKind,
 } from "@care/domain";
 import { activeAccountPartition } from "@/lib/my-senior/device-partition";
+import { identityWritesHeld, queuePendingWorkspace } from "@/lib/my-senior/pending-writes";
 import {
   readAccountWorkspace,
   readGuestWorkspace,
   stampGuestOwner,
+  writeAccountUpdatedAt,
   writeAccountWorkspace,
   writeGuestWorkspace,
 } from "@/lib/my-senior/session-storage";
 import { notifySeniorStoreChange } from "@/lib/my-senior/storage";
+import { nowIso } from "@/lib/my-senior/types";
 
 export {
   FAMILY_WORKSPACE_MAX_FACILITIES,
@@ -39,13 +42,20 @@ export {
 } from "@care/domain";
 
 function notifyWorkspaceChange() {
-  notifySeniorStoreChange();
+  notifySeniorStoreChange(identityWritesHeld() ? { skipCloudPush: true } : undefined);
 }
 
 function writeWorkspace(state: FamilyWorkspaceState): FamilyWorkspaceState {
+  if (identityWritesHeld()) {
+    queuePendingWorkspace(state);
+    notifyWorkspaceChange();
+    return state;
+  }
   const accountId = activeAccountPartition();
-  if (accountId) writeAccountWorkspace(accountId, state);
-  else {
+  if (accountId) {
+    writeAccountWorkspace(accountId, state);
+    writeAccountUpdatedAt(accountId, nowIso());
+  } else {
     writeGuestWorkspace(state);
     stampGuestOwner();
   }
@@ -114,9 +124,16 @@ export function updateFacilityWorkspaceAnnotation(
 }
 
 export function clearFamilyWorkspace(): FamilyWorkspaceState {
+  if (identityWritesHeld()) {
+    queuePendingWorkspace(emptyFamilyWorkspace());
+    notifyWorkspaceChange();
+    return emptyFamilyWorkspace();
+  }
   const accountId = activeAccountPartition();
-  if (accountId) writeAccountWorkspace(accountId, emptyFamilyWorkspace());
-  else localStorage.removeItem(FAMILY_WORKSPACE_STORAGE_KEY);
+  if (accountId) {
+    writeAccountWorkspace(accountId, emptyFamilyWorkspace());
+    writeAccountUpdatedAt(accountId, nowIso());
+  } else localStorage.removeItem(FAMILY_WORKSPACE_STORAGE_KEY);
   notifyWorkspaceChange();
   return emptyFamilyWorkspace();
 }

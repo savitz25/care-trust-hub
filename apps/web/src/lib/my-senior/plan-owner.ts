@@ -84,3 +84,15 @@ export function identityCheckFinished(): boolean {
     return false;
   }
 }
+
+export function identityCheckPending(): boolean {
+  if (typeof sessionStorage === "undefined") return false;
+  try {
+    return (
+      sessionStorage.getItem(IDENTITY_PENDING_KEY) === "1" &&
+      sessionStorage.getItem(IDENTITY_CHECKED_KEY) !== "1"
+    );
+  } catch {
+    return false;
+  }
+}

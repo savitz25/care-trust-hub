@@ -59,13 +59,13 @@ export function AccountControls() {
 
   async function onDelete() {
     if (!accountId) return;
-    rememberReleasedAccount(accountId);
     const result = await deleteSeniorAccountAction(accountId);
     if (!result.ok) {
       setMessage("This account was not deleted.");
       setArmed(false);
       return;
     }
+    rememberReleasedAccount(accountId);
     clearAccountPartition(localStorage, accountId);
     bumpAccountEpoch();
     window.dispatchEvent(new Event("sth-my-senior-store"));

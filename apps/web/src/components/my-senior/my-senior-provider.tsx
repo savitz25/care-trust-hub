@@ -21,7 +21,11 @@ import {
   handleSeniorAuthIdentity,
   releasedAccountMatchesActive,
 } from "@/lib/my-senior/account-tab";
-import { markIdentityCheckFinished, markIdentityCheckPending } from "@/lib/my-senior/plan-owner";
+import {
+  identityCheckFinished,
+  markIdentityCheckFinished,
+  markIdentityCheckPending,
+} from "@/lib/my-senior/plan-owner";
 import { getMySeniorStorageMode, registerMySeniorCloudPush } from "@/lib/my-senior/storage";
 import {
   pullMySeniorWorkspace,
@@ -55,6 +59,10 @@ export function MySeniorProvider({ children }: { children: ReactNode }) {
     mode: "guest",
     syncStatus: "local_only",
   });
+
+  if (typeof window !== "undefined" && configured && !identityCheckFinished()) {
+    markIdentityCheckPending();
+  }
 
   useEffect(() => {
     registerMySeniorCloudPush((userId, state) => {

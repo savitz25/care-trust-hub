@@ -13,7 +13,7 @@ import {
   markIdentityCheckFinished,
   markIdentityCheckPending,
 } from "@/lib/my-senior/plan-owner";
-import { setMySeniorStorageIdentity } from "@/lib/my-senior/storage";
+import { flushPendingAccountWrites, setMySeniorStorageIdentity } from "@/lib/my-senior/storage";
 
 export { markIdentityCheckFinished, markIdentityCheckPending };
 
@@ -28,6 +28,7 @@ export function handleSeniorAuthIdentity(nextAccountId: string | null): {
   if (previous !== next) bumpAccountEpoch();
   rememberAccountPartition(next);
   markIdentityCheckFinished();
+  flushPendingAccountWrites(next);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("sth-my-senior-store"));
   }

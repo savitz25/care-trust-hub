@@ -12,6 +12,7 @@ import {
 } from "./account-upload";
 import { accountShortlistKey, clearAccountPartition } from "./device-partition";
 import { markIdentityCheckFinished } from "./plan-owner";
+import { clearPendingWrites } from "./pending-writes";
 import { loadState, saveState, setMySeniorStorageIdentity } from "./storage";
 import { SHORTLIST_GUEST_KEY } from "./types";
 
@@ -21,6 +22,7 @@ const ACCOUNT_B = "22222222-2222-4222-8222-222222222222";
 function reset() {
   localStorage.clear();
   sessionStorage.clear();
+  clearPendingWrites();
   setMySeniorStorageIdentity(null);
   markIdentityCheckFinished();
 }

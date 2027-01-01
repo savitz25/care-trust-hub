@@ -58,12 +58,23 @@ export async function pullMySeniorWorkspace(userId: string): Promise<SyncPullRes
     const remotePayload = data ? asWorkspacePayload(data.payload) : null;
     const remoteTs = typeof data?.client_updated_at === "string" ? data.client_updated_at : "";
 
-    if (remotePayload && remoteTs && remoteTs > localTs) {
-      const ok = replaceStateFromRemote(remotePayload);
+    if (remotePayload && remoteTs && (!localTs || remoteTs > localTs)) {
+      const ok = replaceStateFromRemote(
+        { ...remotePayload, updatedAt: remotePayload.updatedAt || remoteTs },
+        remoteTs,
+      );
       return ok ? "applied_remote" : "error";
     }
 
-    if (!isMySeniorStateEmpty(local) && (!remotePayload || localTs > remoteTs)) {
+    if (isMySeniorStateEmpty(local) && remotePayload) {
+      const ok = replaceStateFromRemote(
+        { ...remotePayload, updatedAt: remotePayload.updatedAt || remoteTs },
+        remoteTs || remotePayload.updatedAt,
+      );
+      return ok ? "applied_remote" : "error";
+    }
+
+    if (!isMySeniorStateEmpty(local) && localTs && (!remotePayload || localTs > remoteTs)) {
       if (!workspaceEligibleForCloud(local.owner, userId)) return "kept_local";
       const push = await pushMySeniorWorkspace(userId, local);
       return push === "ok" ? "pushed_local" : push === "skipped" ? "kept_local" : "error";
