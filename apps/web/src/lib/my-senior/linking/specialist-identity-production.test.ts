@@ -523,10 +523,11 @@ test("begin refuses a disabled flag and otherwise sets a hashed nonce cookie", (
   assert.equal(disabled.headers["Cache-Control"], "no-store");
   assert.equal(disabled.headers["Referrer-Policy"], "no-referrer");
 
+  const keys = pair();
   const nonce = "handoff-nonce-value-for-begin-test-0001";
   const started = beginSpecialistHandoff({
     requestUrl: "https://www.seniortrusthub.com/api/specialist-identity/begin?return=ask",
-    env: { SENIOR_SPECIALIST_HANDOFF_ENABLED: "true" },
+    env: enabled(keys.publicSpki),
     nonce,
   });
   assert.equal(started.status, 303);
@@ -548,11 +549,38 @@ test("begin refuses a disabled flag and otherwise sets a hashed nonce cookie", (
   assert.equal(started.headers["Referrer-Policy"], "no-referrer");
   const generated = beginSpecialistHandoff({
     requestUrl: "https://www.seniortrusthub.com/api/specialist-identity/begin?return=ask",
-    env: { SENIOR_SPECIALIST_HANDOFF_ENABLED: "true" },
+    env: enabled(keys.publicSpki),
   });
   const generatedNonce = new URL(generated.location).searchParams.get("nonce") ?? "";
   assert.equal(Buffer.from(generatedNonce, "base64url").length, 32);
   assert.equal(generated.cookies[0]?.value, handoffNonceHash(generatedNonce));
+});
+
+test("begin refuses a missing, empty, or invalid verify key without setting the nonce cookie", () => {
+  const keys = pair();
+  for (const env of [
+    { SENIOR_SPECIALIST_HANDOFF_ENABLED: "true" },
+    { SENIOR_SPECIALIST_HANDOFF_ENABLED: "true", MTH_SPECIALIST_IDENTITY_VERIFY_KEY: "" },
+    { SENIOR_SPECIALIST_HANDOFF_ENABLED: "true", MTH_SPECIALIST_IDENTITY_VERIFY_KEY: "   " },
+    { SENIOR_SPECIALIST_HANDOFF_ENABLED: "true", MTH_SPECIALIST_IDENTITY_VERIFY_KEY: "not-a-key" },
+  ]) {
+    const refused = beginSpecialistHandoff({
+      requestUrl: "https://www.seniortrusthub.com/api/specialist-identity/begin?return=ask",
+      env,
+      nonce: "should-not-be-used",
+    });
+    assert.equal(refused.status, 303);
+    assert.match(refused.location, /\/my-senior\/handoff-error\?reason=linking_unconfigured/);
+    assert.equal(refused.cookies.length, 0);
+    assert.equal(refused.headers["Cache-Control"], "no-store");
+    assert.equal(refused.headers["Referrer-Policy"], "no-referrer");
+  }
+  const ready = beginSpecialistHandoff({
+    requestUrl: "https://www.seniortrusthub.com/api/specialist-identity/begin?return=ask",
+    env: enabled(keys.publicSpki),
+    nonce: "handoff-nonce-value-for-begin-test-0002",
+  });
+  assert.equal(ready.cookies.length, 1);
 });
 
 test("arrive success sets a session and redirects to /my-senior", async () => {
@@ -991,7 +1019,10 @@ function assertNonceSetCookie(header: string, value: string, maxAge: number) {
 
 test("begin and arrive routes emit exact nonce Set-Cookie attributes including the clearing cookie", async () => {
   const previousFlag = process.env.SENIOR_SPECIALIST_HANDOFF_ENABLED;
+  const previousKey = process.env.MTH_SPECIALIST_IDENTITY_VERIFY_KEY;
+  const keys = pair();
   process.env.SENIOR_SPECIALIST_HANDOFF_ENABLED = "true";
+  process.env.MTH_SPECIALIST_IDENTITY_VERIFY_KEY = keys.publicSpki;
   try {
     const { GET } = await import("../../../app/api/specialist-identity/begin/route");
     const begin = await GET(
@@ -1021,6 +1052,8 @@ test("begin and arrive routes emit exact nonce Set-Cookie attributes including t
   } finally {
     if (previousFlag === undefined) delete process.env.SENIOR_SPECIALIST_HANDOFF_ENABLED;
     else process.env.SENIOR_SPECIALIST_HANDOFF_ENABLED = previousFlag;
+    if (previousKey === undefined) delete process.env.MTH_SPECIALIST_IDENTITY_VERIFY_KEY;
+    else process.env.MTH_SPECIALIST_IDENTITY_VERIFY_KEY = previousKey;
   }
 });
 
@@ -1041,6 +1074,13 @@ test("handoff error copy restarts cookie and expiry failures from Ask and hides 
     /nonce|cookie|assertion|signature/i.test(`${fallback.title} ${fallback.body}`),
     false,
   );
+  for (const reason of ["constructor", "toString", "hasOwnProperty", "__proto__"]) {
+    const copy = handoffErrorCopy(reason);
+    assert.equal(copy.title, "Ask sign-in did not finish");
+    assert.match(copy.body, /Start again from Ask Trust Hub's My TrustHub menu/);
+    assert.equal(typeof copy.title, "string");
+    assert.equal(copy.title.length > 0, true);
+  }
   assert.equal(ASK_MY_TRUSTHUB_URL, "https://www.asktrusthub.com/my");
   const page = readFileSync(
     new URL("../../../app/my-senior/handoff-error/page.tsx", import.meta.url),

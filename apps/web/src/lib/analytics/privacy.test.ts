@@ -397,3 +397,45 @@ describe("sdk privacy 003", () => {
     );
   });
 });
+
+describe("handoff nonce privacy", () => {
+  const mintUrl = "https://www.asktrusthub.com/my/specialist-continue/mint?hub=senior&nonce=x";
+  const seniorUrl = "https://www.seniortrusthub.com/my-senior?nonce=x";
+
+  it("drops nonce from analytics URLs, capture current URL and referrer, network requests, and text", () => {
+    expect(isFreeTextQueryParam("nonce", "x")).toBe(true);
+    expect(sanitizeAnalyticsUrl(mintUrl)).toBe(
+      "https://www.asktrusthub.com/my/specialist-continue/mint?hub=senior",
+    );
+    expect(sanitizeAnalyticsUrl(seniorUrl)).toBe("https://www.seniortrusthub.com/my-senior");
+    expect(sanitizeAnalyticsUrl(mintUrl)).not.toMatch(/nonce=/);
+    expect(sanitizeAnalyticsUrl(seniorUrl)).not.toMatch(/nonce=/);
+
+    const event = sanitizeCaptureResult({
+      event: "$pageview",
+      properties: {
+        token: "phc_test_token",
+        distinct_id: "anon-1",
+        $current_url: seniorUrl,
+        $referrer: mintUrl,
+        nonce: "x",
+      },
+    });
+    const properties = event.properties as Record<string, unknown>;
+    expect(properties.$current_url).toBe("https://www.seniortrusthub.com/my-senior");
+    expect(properties.$referrer).toBe(
+      "https://www.asktrusthub.com/my/specialist-continue/mint?hub=senior",
+    );
+    expect(properties.nonce).toBeUndefined();
+    expect(JSON.stringify(event)).not.toMatch(/nonce=x|"nonce":"x"/);
+
+    const request = sanitizeCapturedNetworkRequest({ name: mintUrl });
+    expect(request.name).toBe("https://www.asktrusthub.com/my/specialist-continue/mint?hub=senior");
+    expect(request.name).not.toMatch(/nonce=/);
+
+    expect(redactSensitiveParamsInText(`goto ${mintUrl}`)).toContain("nonce=[redacted]");
+    expect(redactSensitiveParamsInText(`goto ${mintUrl}`)).not.toContain("nonce=x");
+    expect(redactSensitiveParamsInText(`goto ${seniorUrl}`)).toContain("nonce=[redacted]");
+    expect(redactSensitiveParamsInText(`goto ${seniorUrl}`)).not.toContain("nonce=x");
+  });
+});
