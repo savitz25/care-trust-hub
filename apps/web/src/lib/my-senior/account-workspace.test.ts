@@ -51,5 +51,32 @@ describe("senior account workspace", () => {
     expect(create).toContain("Users manage own my_senior workspace");
     expect(rollback).toContain("NOT APPLIED");
     expect(rollback).toContain("DROP TABLE public.my_senior_workspaces");
+    const generation = readFileSync(
+      path.join(
+        process.cwd(),
+        "../../db/drafts/my-senior-workspace-deletion-generation-v1-NOT-APPLIED.sql",
+      ),
+      "utf8",
+    );
+    const generationRollback = readFileSync(
+      path.join(
+        process.cwd(),
+        "../../db/drafts/ROLLBACK-my-senior-workspace-deletion-generation-v1-NOT-APPLIED.sql",
+      ),
+      "utf8",
+    );
+    expect(generation).toContain("NOT APPLIED");
+    expect(generation).toContain("deletion_generation");
+    expect(generation).toContain("senior_save_workspace");
+    expect(generation).toContain("senior_delete_workspace");
+    expect(generation).toContain("SET search_path = ''");
+    expect(generation).toContain(
+      "REVOKE INSERT, UPDATE, DELETE ON TABLE public.my_senior_workspaces FROM authenticated, anon",
+    );
+    expect(generationRollback).toContain("NOT APPLIED");
+    expect(generationRollback).toContain("DROP FUNCTION IF EXISTS public.senior_save_workspace");
+    expect(generationRollback).toContain(
+      "GRANT INSERT, UPDATE, DELETE ON TABLE public.my_senior_workspaces TO authenticated",
+    );
   });
 });

@@ -9,11 +9,7 @@ import {
 } from "@/lib/my-senior/account-data";
 import { cloudTableAbsent, cloudWriteDecision } from "@/lib/my-senior/account-upload";
 import { WORKSPACE_TABLE, type MySeniorState } from "@/lib/my-senior/types";
-import {
-  isWorkspaceTombstone,
-  makeWorkspaceTombstone,
-  staleWriteAfterDelete,
-} from "@/lib/my-senior/workspace-tombstone";
+import { isWorkspaceTombstone } from "@/lib/my-senior/workspace-tombstone";
 import { createClientIfConfigured } from "@/lib/supabase/server";
 
 type Denied = {
@@ -24,8 +20,20 @@ type Denied = {
     | "export_read_failed"
     | "delete_failed"
     | "stale_after_delete"
-    | "upsert_failed";
+    | "upsert_failed"
+    | "recreate_required";
 };
+
+type RpcWrite = {
+  accepted?: boolean;
+  deletion_generation?: number;
+  deleted_at?: string | null;
+};
+
+function rpcWrite(data: unknown): RpcWrite {
+  if (!data || typeof data !== "object") return {};
+  return data as RpcWrite;
+}
 
 async function boundSession(
   expectedAccountId?: string | null,
@@ -91,17 +99,7 @@ export async function deleteSeniorAccountAction(
   const supabase = await createClientIfConfigured();
   if (!supabase) return { ok: false, error: "Sign in required" };
 
-  const deletedAt = new Date().toISOString();
-  const tombstone = makeWorkspaceTombstone(session.userId, deletedAt);
-  const removed = await supabase.from(WORKSPACE_TABLE).upsert(
-    {
-      user_id: session.userId,
-      payload: tombstone,
-      client_updated_at: deletedAt,
-      updated_at: deletedAt,
-    },
-    { onConflict: "user_id" },
-  );
+  const removed = await supabase.rpc("senior_delete_workspace");
   if (removed.error && !cloudTableAbsent(removed.error)) {
     return { ok: false, error: "delete_failed" };
   }
@@ -112,8 +110,8 @@ export async function deleteSeniorAccountAction(
 export async function upsertSeniorWorkspaceAction(
   expectedAccountId: string | null | undefined,
   payload: MySeniorState,
-  clientUpdatedAt: string,
-): Promise<{ ok: true } | Denied> {
+  expectedGeneration: number,
+): Promise<{ ok: true; deletionGeneration: number } | Denied> {
   const session = await boundSession(expectedAccountId);
   if (!session.ok) return session;
   const supabase = await createClientIfConfigured();
@@ -121,36 +119,55 @@ export async function upsertSeniorWorkspaceAction(
   if (payload.owner && payload.owner !== session.userId) {
     return { ok: false, error: "account_mismatch" };
   }
-
-  const existing = await supabase
-    .from(WORKSPACE_TABLE)
-    .select("payload, client_updated_at, user_id")
-    .eq("user_id", session.userId)
-    .maybeSingle();
-  if (existing.error && !cloudTableAbsent(existing.error)) {
+  if (isWorkspaceTombstone(payload)) {
     return { ok: false, error: "upsert_failed" };
   }
-  if (staleWriteAfterDelete(existing.data, clientUpdatedAt)) {
-    return { ok: false, error: "stale_after_delete" };
+
+  const written = await supabase.rpc("senior_save_workspace", {
+    p_payload: payload,
+    p_expected_generation: expectedGeneration,
+  });
+  if (written.error) {
+    return { ok: false, error: "upsert_failed" };
+  }
+  const result = rpcWrite(written.data);
+  if (!result.accepted) {
+    return {
+      ok: false,
+      error: result.deleted_at ? "recreate_required" : "stale_after_delete",
+    };
+  }
+  return { ok: true, deletionGeneration: result.deletion_generation ?? expectedGeneration };
+}
+
+export async function recreateSeniorWorkspaceAction(
+  expectedAccountId: string | null | undefined,
+  payload: MySeniorState,
+  expectedGeneration: number,
+): Promise<{ ok: true; deletionGeneration: number } | Denied> {
+  const session = await boundSession(expectedAccountId);
+  if (!session.ok) return session;
+  const supabase = await createClientIfConfigured();
+  if (!supabase) return { ok: false, error: "Sign in required" };
+  if (payload.owner && payload.owner !== session.userId) {
+    return { ok: false, error: "account_mismatch" };
   }
   if (isWorkspaceTombstone(payload)) {
     return { ok: false, error: "upsert_failed" };
   }
 
-  const written = await supabase.from(WORKSPACE_TABLE).upsert(
-    {
-      user_id: session.userId,
-      payload,
-      client_updated_at: clientUpdatedAt,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: "user_id" },
-  );
+  const written = await supabase.rpc("senior_recreate_workspace", {
+    p_payload: payload,
+    p_expected_generation: expectedGeneration,
+  });
   if (written.error) {
-    if (cloudTableAbsent(written.error)) return { ok: false, error: "upsert_failed" };
     return { ok: false, error: "upsert_failed" };
   }
-  return { ok: true };
+  const result = rpcWrite(written.data);
+  if (!result.accepted) {
+    return { ok: false, error: "stale_after_delete" };
+  }
+  return { ok: true, deletionGeneration: result.deletion_generation ?? expectedGeneration };
 }
 
 export async function seniorAccountActivityAction(

@@ -12,12 +12,10 @@ import {
 } from "@/lib/my-senior/account-activity";
 import { rememberReleasedAccount } from "@/lib/my-senior/account-tab";
 import { clearAccountPartition, isOpaqueAccountId } from "@/lib/my-senior/device-partition";
-import { bumpAccountEpoch } from "@/lib/my-senior/plan-owner";
+import { runSeniorAccountDelete } from "@/lib/my-senior/account-delete-flow";
 import { loadState } from "@/lib/my-senior/storage";
-import {
-  finishMySeniorCloudPushDelete,
-  quiesceMySeniorCloudPushForDelete,
-} from "@/lib/my-senior/sync";
+import { workspaceDeletionSeen } from "@/lib/my-senior/workspace-generation";
+import { recreateMySeniorWorkspace } from "@/lib/my-senior/sync";
 import { useMySenior } from "@/components/my-senior/my-senior-provider";
 
 export function AccountControls() {
@@ -63,21 +61,33 @@ export function AccountControls() {
 
   async function onDelete() {
     if (!accountId) return;
-    bumpAccountEpoch();
-    await quiesceMySeniorCloudPushForDelete();
-    const result = await deleteSeniorAccountAction(accountId);
-    finishMySeniorCloudPushDelete();
-    if (!result.ok) {
+    try {
+      const result = await runSeniorAccountDelete(() => deleteSeniorAccountAction(accountId));
+      if (!result.ok) {
+        setMessage("This account was not deleted.");
+        setArmed(false);
+        return;
+      }
+      rememberReleasedAccount(accountId);
+      clearAccountPartition(localStorage, accountId);
+      window.dispatchEvent(new Event("sth-my-senior-store"));
+      setArmed(false);
+      setMessage("Research for this account was deleted on this device.");
+      setMetrics(presentSeniorAccountActivity(null));
+    } catch {
       setMessage("This account was not deleted.");
       setArmed(false);
-      return;
     }
-    rememberReleasedAccount(accountId);
-    clearAccountPartition(localStorage, accountId);
-    window.dispatchEvent(new Event("sth-my-senior-store"));
-    setArmed(false);
-    setMessage("Research for this account was deleted on this device.");
-    setMetrics(presentSeniorAccountActivity(null));
+  }
+
+  async function onRecreate() {
+    if (!accountId) return;
+    const result = await recreateMySeniorWorkspace(accountId);
+    setMessage(
+      result === "ok"
+        ? "A new workspace was started for this account."
+        : "A new workspace was not started.",
+    );
   }
 
   return (
@@ -100,6 +110,15 @@ export function AccountControls() {
         <button className="button button--secondary" type="button" onClick={() => void onExport()}>
           Export account
         </button>
+        {workspaceDeletionSeen(accountId) ? (
+          <button
+            className="button button--secondary"
+            type="button"
+            onClick={() => void onRecreate()}
+          >
+            Start a new workspace
+          </button>
+        ) : null}
         {armed ? (
           <button
             className="button button--secondary"

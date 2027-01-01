@@ -14,7 +14,9 @@ import {
 import { workspaceEligibleForCloud } from "@/lib/my-senior/account-upload";
 import { pushAccountOverflow } from "@/lib/my-senior/account-overflow";
 import {
+  accountShortlistKey,
   accountStorageKey,
+  accountWorkspaceKey,
   activeAccountPartition,
   isOpaqueAccountId,
   rememberAccountPartition,
@@ -40,7 +42,7 @@ import {
   writeGuestWorkspace,
 } from "@/lib/my-senior/session-storage";
 import { takePendingWrites, type WorkspaceField } from "@/lib/my-senior/pending-writes";
-import { nowIso, SAVED_MAX, type MySeniorState } from "@/lib/my-senior/types";
+import { accountUpdatedAtKey, nowIso, SAVED_MAX, type MySeniorState } from "@/lib/my-senior/types";
 import { parseFamilyWorkspace } from "@care/domain";
 
 export const MY_SENIOR_CHANGE_EVENT = "sth-my-senior-store";
@@ -247,6 +249,19 @@ export function setMySeniorStorageIdentity(userId: string | null): {
   activeUserId = next;
   dispatchChange();
   return { mode: next ? "signed_in" : "guest", seededFromGuest };
+}
+
+export function wipeLocalAccountResearch(accountId: string): void {
+  if (!isOpaqueAccountId(accountId) || !isBrowser()) return;
+  try {
+    localStorage.removeItem(accountStorageKey(accountId));
+    localStorage.removeItem(accountShortlistKey(accountId));
+    localStorage.removeItem(accountWorkspaceKey(accountId));
+    localStorage.removeItem(accountUpdatedAtKey(accountId));
+  } catch {
+    // The server tombstone remains the source of truth.
+  }
+  dispatchChange();
 }
 
 export function replaceStateFromRemote(

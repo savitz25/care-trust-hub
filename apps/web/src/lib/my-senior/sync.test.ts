@@ -16,10 +16,12 @@ import {
   pullMySeniorWorkspace,
   pushMySeniorWorkspace,
   quiesceMySeniorCloudPushForDelete,
+  recreateMySeniorWorkspace,
   resetMySeniorCloudPushGate,
   scheduleMySeniorCloudPush,
 } from "./sync";
-import { makeWorkspaceTombstone, staleWriteAfterDelete } from "./workspace-tombstone";
+import { makeWorkspaceTombstone } from "./workspace-tombstone";
+import { markWorkspaceDeletionSeen, workspaceDeletionSeen } from "./workspace-generation";
 import { bumpAccountEpoch } from "./plan-owner";
 import { clearAccountPartition } from "./device-partition";
 import { SHORTLIST_GUEST_KEY, accountUpdatedAtKey } from "./types";
@@ -43,28 +45,38 @@ const cloud = {
   holdUpsert: null as null | Promise<void>,
   releaseUpsert: null as null | (() => void),
   upsertStarted: false,
+  generation: 0,
+  deletedAt: null as string | null,
 };
 
 vi.mock("@/actions/account", () => ({
   upsertSeniorWorkspaceAction: async (
     _userId: string,
     payload: { shortlist?: string[]; updatedAt?: string },
-    clientUpdatedAt: string,
+    expectedGeneration: number,
   ) => {
     cloud.upsertStarted = true;
     if (cloud.holdUpsert) await cloud.holdUpsert;
-    if (
-      staleWriteAfterDelete(
-        cloud.payload ? { payload: cloud.payload, client_updated_at: cloud.clientUpdatedAt } : null,
-        clientUpdatedAt,
-      )
-    ) {
+    if (cloud.deletedAt || expectedGeneration !== cloud.generation) {
+      return { ok: false, error: cloud.deletedAt ? "recreate_required" : "stale_after_delete" };
+    }
+    cloud.upserts.push({ payload, client_updated_at: payload.updatedAt ?? "" });
+    cloud.payload = payload as typeof cloud.payload;
+    cloud.clientUpdatedAt = payload.updatedAt ?? "";
+    return { ok: true, deletionGeneration: cloud.generation };
+  },
+  recreateSeniorWorkspaceAction: async (
+    _userId: string,
+    payload: { shortlist?: string[]; updatedAt?: string },
+    expectedGeneration: number,
+  ) => {
+    if (!cloud.deletedAt || expectedGeneration !== cloud.generation) {
       return { ok: false, error: "stale_after_delete" };
     }
-    cloud.upserts.push({ payload, client_updated_at: clientUpdatedAt });
+    cloud.deletedAt = null;
+    cloud.upserts.push({ payload, client_updated_at: payload.updatedAt ?? "" });
     cloud.payload = payload as typeof cloud.payload;
-    cloud.clientUpdatedAt = clientUpdatedAt;
-    return { ok: true };
+    return { ok: true, deletionGeneration: cloud.generation };
   },
 }));
 
@@ -89,6 +101,8 @@ vi.mock("@/lib/supabase/client", () => ({
                     payload: cloud.payload,
                     client_updated_at: cloud.clientUpdatedAt,
                     user_id: cloud.payload.owner,
+                    deletion_generation: cloud.generation,
+                    deleted_at: cloud.deletedAt,
                   }
                 : null,
               error: null,
@@ -123,6 +137,8 @@ function reset() {
   cloud.holdUpsert = null;
   cloud.releaseUpsert = null;
   cloud.upsertStarted = false;
+  cloud.generation = 0;
+  cloud.deletedAt = null;
 }
 
 beforeEach(reset);
@@ -275,25 +291,33 @@ describe("account cloud sync", () => {
     expect(cloud.payload).toBeNull();
   });
 
-  it("a new edit after delete does push", async () => {
+  it("recreation after delete requires an explicit action", async () => {
     vi.useFakeTimers();
     handleSeniorAuthIdentity(ACCOUNT_A);
     registerMySeniorCloudPush((userId, state) => {
       scheduleMySeniorCloudPush(userId, state);
     });
     saveFacility("015009");
-    cloud.payload = null;
-    cloud.clientUpdatedAt = "";
+    cloud.generation = 1;
+    cloud.deletedAt = "2026-06-01T00:00:01.000Z";
+    cloud.payload = makeWorkspaceTombstone(
+      ACCOUNT_A,
+      cloud.deletedAt,
+    ) as unknown as typeof cloud.payload;
+    markWorkspaceDeletionSeen(ACCOUNT_A, 1);
     blockMySeniorCloudPushUntilEdit();
     clearAccountPartition(localStorage, ACCOUNT_A);
     bumpAccountEpoch();
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(cloud.upserts).toHaveLength(0);
     saveFacility("055223");
     await vi.advanceTimersByTimeAsync(800);
-    expect(cloud.upserts).toHaveLength(1);
-    expect(cloud.upserts[0]?.payload.shortlist).toContain("055223");
-    expect((cloud.payload as { shortlist?: string[] } | null)?.shortlist).toContain("055223");
+    expect(cloud.upserts).toHaveLength(0);
+    expect(workspaceDeletionSeen(ACCOUNT_A)).toBe(true);
+    expect(await recreateMySeniorWorkspace(ACCOUNT_A)).toBe("ok");
+    expect(workspaceDeletionSeen(ACCOUNT_A)).toBe(false);
+    saveFacility("015009");
+    await vi.advanceTimersByTimeAsync(800);
+    expect(cloud.upserts.length).toBeGreaterThan(0);
+    expect(cloud.deletedAt).toBeNull();
   });
 
   it("a timer push racing delete does not recreate the cloud row", async () => {
@@ -311,6 +335,8 @@ describe("account cloud sync", () => {
     const tombstone = makeWorkspaceTombstone(ACCOUNT_A, "2026-06-01T00:00:01.000Z");
     cloud.payload = tombstone as unknown as typeof cloud.payload;
     cloud.clientUpdatedAt = tombstone.deletedAt;
+    cloud.generation = 1;
+    cloud.deletedAt = tombstone.deletedAt;
     finishMySeniorCloudPushDelete();
     const stalePush = await pushMySeniorWorkspace(ACCOUNT_A, stale);
     expect(stalePush).toBe("skipped");
@@ -338,6 +364,8 @@ describe("account cloud sync", () => {
     const tombstone = makeWorkspaceTombstone(ACCOUNT_A, "2026-06-01T00:00:01.000Z");
     cloud.payload = tombstone as unknown as typeof cloud.payload;
     cloud.clientUpdatedAt = tombstone.deletedAt;
+    cloud.generation = 1;
+    cloud.deletedAt = tombstone.deletedAt;
     finishMySeniorCloudPushDelete();
     expect((cloud.payload as { deleted?: boolean }).deleted).toBe(true);
     expect(cloud.upserts).toHaveLength(1);
@@ -350,10 +378,67 @@ describe("account cloud sync", () => {
     const tombstone = makeWorkspaceTombstone(ACCOUNT_A, "2026-06-01T00:00:01.000Z");
     cloud.payload = tombstone as unknown as typeof cloud.payload;
     cloud.clientUpdatedAt = tombstone.deletedAt;
+    cloud.generation = 1;
+    cloud.deletedAt = tombstone.deletedAt;
     const result = await pushMySeniorWorkspace(ACCOUNT_A, stale);
     expect(result).toBe("skipped");
     expect(cloud.upserts).toHaveLength(0);
     expect((cloud.payload as { deleted?: boolean }).deleted).toBe(true);
     expect((cloud.payload as { shortlist?: string[] }).shortlist ?? []).not.toContain("015009");
+  });
+
+  it("a pulled tombstone wipes local data", async () => {
+    handleSeniorAuthIdentity(ACCOUNT_A);
+    saveFacility("015009");
+    expect(listSavedFacilities()).toEqual(["015009"]);
+    const tombstone = makeWorkspaceTombstone(ACCOUNT_A, "2026-06-01T00:00:01.000Z");
+    cloud.payload = tombstone as unknown as typeof cloud.payload;
+    cloud.clientUpdatedAt = tombstone.deletedAt;
+    cloud.generation = 1;
+    cloud.deletedAt = tombstone.deletedAt;
+    const result = await pullMySeniorWorkspace(ACCOUNT_A);
+    expect(result).toBe("empty");
+    expect(listSavedFacilities()).toEqual([]);
+    expect(workspaceDeletionSeen(ACCOUNT_A)).toBe(true);
+    expect(cloud.upserts).toHaveLength(0);
+  });
+
+  it("concurrent in-flight pushes are all awaited before delete", async () => {
+    handleSeniorAuthIdentity(ACCOUNT_A);
+    saveFacility("015009");
+    const state = loadState();
+    let releaseFirst: (() => void) | undefined;
+    let releaseSecond: (() => void) | undefined;
+    const firstHold = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const secondHold = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    cloud.holdUpsert = firstHold;
+    const first = pushMySeniorWorkspace(ACCOUNT_A, state);
+    await vi.waitFor(() => {
+      expect(cloud.upsertStarted).toBe(true);
+    });
+    cloud.upsertStarted = false;
+    cloud.holdUpsert = secondHold;
+    const second = pushMySeniorWorkspace(ACCOUNT_A, { ...state, shortlist: ["015009", "055223"] });
+    await vi.waitFor(() => {
+      expect(cloud.upsertStarted).toBe(true);
+    });
+    const quiesce = quiesceMySeniorCloudPushForDelete();
+    let quiesced = false;
+    void quiesce.then(() => {
+      quiesced = true;
+    });
+    releaseFirst?.();
+    await first;
+    expect(quiesced).toBe(false);
+    releaseSecond?.();
+    await second;
+    await quiesce;
+    expect(quiesced).toBe(true);
+    expect(cloud.upserts).toHaveLength(2);
+    finishMySeniorCloudPushDelete();
   });
 });

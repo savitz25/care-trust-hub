@@ -14,9 +14,16 @@ import {
   isMySeniorStateEmpty,
   loadState,
   replaceStateFromRemote,
+  wipeLocalAccountResearch,
 } from "@/lib/my-senior/storage";
 import { WORKSPACE_TABLE, type MySeniorState } from "@/lib/my-senior/types";
-import { isWorkspaceTombstone } from "@/lib/my-senior/workspace-tombstone";
+import {
+  markWorkspaceDeletionSeen,
+  readWorkspaceGeneration,
+  workspaceDeletionSeen,
+  writeWorkspaceGeneration,
+} from "@/lib/my-senior/workspace-generation";
+import { rowIsDeleted } from "@/lib/my-senior/workspace-tombstone";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 
 export type SyncPullResult =
@@ -56,7 +63,7 @@ export async function pullMySeniorWorkspace(userId: string): Promise<SyncPullRes
   try {
     const { data, error } = await supabase
       .from(WORKSPACE_TABLE)
-      .select("payload, client_updated_at, user_id")
+      .select("payload, client_updated_at, user_id, deletion_generation, deleted_at")
       .eq("user_id", expectedUserId)
       .maybeSingle();
 
@@ -68,10 +75,19 @@ export async function pullMySeniorWorkspace(userId: string): Promise<SyncPullRes
     }
     if (data?.user_id && data.user_id !== expectedUserId) return "skipped";
 
+    const remoteGeneration =
+      typeof data?.deletion_generation === "number" ? data.deletion_generation : 0;
+    if (data) writeWorkspaceGeneration(expectedUserId, remoteGeneration);
+
+    if (data && rowIsDeleted(data)) {
+      wipeLocalAccountResearch(expectedUserId);
+      markWorkspaceDeletionSeen(expectedUserId, remoteGeneration);
+      return "empty";
+    }
+
     const local = loadState();
     const localTs = getStateMaxUpdatedAt(local);
-    const remotePayload =
-      data && !isWorkspaceTombstone(data.payload) ? asWorkspacePayload(data.payload) : null;
+    const remotePayload = data ? asWorkspacePayload(data.payload) : null;
     const remoteTs = typeof data?.client_updated_at === "string" ? data.client_updated_at : "";
 
     if (remotePayload && remoteTs && (!localTs || remoteTs > localTs)) {
@@ -93,6 +109,7 @@ export async function pullMySeniorWorkspace(userId: string): Promise<SyncPullRes
     }
 
     if (!isMySeniorStateEmpty(local) && localTs && (!remotePayload || localTs > remoteTs)) {
+      if (workspaceDeletionSeen(userId)) return "kept_local";
       if (!workspaceEligibleForCloud(local.owner, userId)) return "kept_local";
       const push = await pushMySeniorWorkspace(userId, local);
       return push === "ok" ? "pushed_local" : push === "skipped" ? "kept_local" : "error";
@@ -105,7 +122,7 @@ export async function pullMySeniorWorkspace(userId: string): Promise<SyncPullRes
   }
 }
 
-let inFlightPush: Promise<SyncPushResult> | null = null;
+const inFlightPushes = new Set<Promise<SyncPushResult>>();
 
 export async function pushMySeniorWorkspace(
   userId: string,
@@ -113,30 +130,60 @@ export async function pushMySeniorWorkspace(
   epoch: string = readAccountEpoch(),
 ): Promise<SyncPushResult> {
   if (!isOpaqueAccountId(userId)) return "skipped";
-  if (pushBlockedUntilEdit || deleteInProgress || !syncStillBound(userId, epoch)) return "skipped";
+  if (
+    pushBlockedUntilEdit ||
+    deleteInProgress ||
+    workspaceDeletionSeen(userId) ||
+    !syncStillBound(userId, epoch)
+  ) {
+    return "skipped";
+  }
 
   const payload = state ?? loadState();
   if (!workspaceEligibleForCloud(payload.owner, userId)) return "skipped";
-  const clientUpdatedAt = getStateMaxUpdatedAt(payload) || new Date().toISOString();
+  const expectedGeneration = readWorkspaceGeneration(userId);
 
   const run = (async (): Promise<SyncPushResult> => {
     try {
       const { upsertSeniorWorkspaceAction } = await import("@/actions/account");
-      const result = await upsertSeniorWorkspaceAction(userId, payload, clientUpdatedAt);
+      const result = await upsertSeniorWorkspaceAction(userId, payload, expectedGeneration);
       if (!result.ok) {
-        if (result.error === "stale_after_delete") return "skipped";
+        if (result.error === "stale_after_delete" || result.error === "recreate_required") {
+          return "skipped";
+        }
         return "error";
       }
+      writeWorkspaceGeneration(userId, result.deletionGeneration);
       return "ok";
     } catch {
       return "error";
     }
   })();
-  inFlightPush = run;
+  inFlightPushes.add(run);
   try {
     return await run;
   } finally {
-    if (inFlightPush === run) inFlightPush = null;
+    inFlightPushes.delete(run);
+  }
+}
+
+export async function recreateMySeniorWorkspace(userId: string): Promise<SyncPushResult> {
+  if (!isOpaqueAccountId(userId)) return "skipped";
+  if (!syncStillBound(userId, readAccountEpoch())) return "skipped";
+  if (!workspaceDeletionSeen(userId)) return "skipped";
+  const payload = loadState();
+  const expectedGeneration = readWorkspaceGeneration(userId);
+  try {
+    const { recreateSeniorWorkspaceAction } = await import("@/actions/account");
+    const result = await recreateSeniorWorkspaceAction(userId, payload, expectedGeneration);
+    if (!result.ok) return "error";
+    writeWorkspaceGeneration(userId, result.deletionGeneration);
+    const { clearWorkspaceDeletionSeen } = await import("@/lib/my-senior/workspace-generation");
+    clearWorkspaceDeletionSeen(userId);
+    pushBlockedUntilEdit = false;
+    return "ok";
+  } catch {
+    return "error";
   }
 }
 
@@ -159,7 +206,7 @@ export function blockMySeniorCloudPushUntilEdit(): void {
 export async function quiesceMySeniorCloudPushForDelete(): Promise<void> {
   deleteInProgress = true;
   blockMySeniorCloudPushUntilEdit();
-  if (inFlightPush) await inFlightPush;
+  if (inFlightPushes.size > 0) await Promise.all([...inFlightPushes]);
 }
 
 export function finishMySeniorCloudPushDelete(): void {
@@ -168,7 +215,7 @@ export function finishMySeniorCloudPushDelete(): void {
 }
 
 export async function waitForMySeniorCloudPush(): Promise<void> {
-  if (inFlightPush) await inFlightPush;
+  if (inFlightPushes.size > 0) await Promise.all([...inFlightPushes]);
 }
 
 export function resetMySeniorCloudPushGate(): void {
@@ -178,7 +225,7 @@ export function resetMySeniorCloudPushGate(): void {
   }
   pushBlockedUntilEdit = false;
   deleteInProgress = false;
-  inFlightPush = null;
+  inFlightPushes.clear();
 }
 
 export function scheduleMySeniorCloudPush(userId: string, state: MySeniorState): void {

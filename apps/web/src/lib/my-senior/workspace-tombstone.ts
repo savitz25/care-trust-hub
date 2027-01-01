@@ -1,7 +1,6 @@
 /**
- * Deletion tombstone stored in the existing workspace payload.
- * No schema change: the row stays, and a later upsert is accepted only when
- * its client_updated_at is newer than the tombstone.
+ * Deletion tombstone stored beside the server generation columns.
+ * Write acceptance is decided by deletion_generation and deleted_at, not client clocks.
  */
 
 export type WorkspaceTombstone = {
@@ -32,12 +31,22 @@ export function makeWorkspaceTombstone(owner: string, deletedAt: string): Worksp
   };
 }
 
-export function staleWriteAfterDelete(
-  existing: { payload?: unknown; client_updated_at?: string | null } | null | undefined,
-  incomingUpdatedAt: string,
+export function rowIsDeleted(
+  row: {
+    payload?: unknown;
+    deleted_at?: string | null;
+  } | null,
 ): boolean {
-  if (!existing || !isWorkspaceTombstone(existing.payload)) return false;
-  const deletedAt = existing.payload.deletedAt || existing.client_updated_at || "";
-  if (!deletedAt) return true;
-  return !incomingUpdatedAt || incomingUpdatedAt <= deletedAt;
+  if (!row) return false;
+  return Boolean(row.deleted_at) || isWorkspaceTombstone(row.payload);
+}
+
+export function staleGeneration(
+  existingGeneration: number | null | undefined,
+  expectedGeneration: number,
+  deleted: boolean,
+): boolean {
+  if (deleted) return true;
+  if (existingGeneration == null) return expectedGeneration !== 0;
+  return existingGeneration !== expectedGeneration;
 }

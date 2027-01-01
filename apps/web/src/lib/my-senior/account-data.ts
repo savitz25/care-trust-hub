@@ -21,11 +21,7 @@ export function firstExportReadError(
 ): Error | null {
   for (const read of reads) {
     if (!read.error) continue;
-    if (
-      read.error.code === "42P01" ||
-      read.error.code === "PGRST205" ||
-      /does not exist|schema cache|could not find the table/i.test(read.error.message || "")
-    ) {
+    if (read.error.code === "42P01" || read.error.code === "PGRST205") {
       return null;
     }
     return new Error("export_read_failed");
