@@ -17,6 +17,18 @@ import {
   type WorkspaceAddResult,
   type WorkspaceProviderKind,
 } from "@care/domain";
+import { activeAccountPartition } from "@/lib/my-senior/device-partition";
+import { identityWritesHeld, queuePendingWorkspace } from "@/lib/my-senior/pending-writes";
+import {
+  readAccountWorkspace,
+  readGuestWorkspace,
+  stampGuestOwner,
+  writeAccountUpdatedAt,
+  writeAccountWorkspace,
+  writeGuestWorkspace,
+} from "@/lib/my-senior/session-storage";
+import { notifySeniorStoreChange } from "@/lib/my-senior/storage";
+import { nowIso } from "@/lib/my-senior/types";
 
 export {
   FAMILY_WORKSPACE_MAX_FACILITIES,
@@ -30,18 +42,32 @@ export {
 } from "@care/domain";
 
 function notifyWorkspaceChange() {
-  window.dispatchEvent(new Event("sth-family-workspace"));
+  notifySeniorStoreChange(identityWritesHeld() ? { skipCloudPush: true } : undefined);
 }
 
 function writeWorkspace(state: FamilyWorkspaceState): FamilyWorkspaceState {
-  localStorage.setItem(FAMILY_WORKSPACE_STORAGE_KEY, serializeFamilyWorkspace(state));
+  if (identityWritesHeld()) {
+    queuePendingWorkspace(state);
+    notifyWorkspaceChange();
+    return state;
+  }
+  const accountId = activeAccountPartition();
+  if (accountId) {
+    writeAccountWorkspace(accountId, state);
+    writeAccountUpdatedAt(accountId, nowIso());
+  } else {
+    writeGuestWorkspace(state);
+    stampGuestOwner();
+  }
   notifyWorkspaceChange();
   return state;
 }
 
 export function readFamilyWorkspace(): FamilyWorkspaceState {
   try {
-    return parseFamilyWorkspace(localStorage.getItem(FAMILY_WORKSPACE_STORAGE_KEY));
+    const accountId = activeAccountPartition();
+    if (accountId) return readAccountWorkspace(accountId);
+    return readGuestWorkspace();
   } catch {
     return emptyFamilyWorkspace();
   }
@@ -98,7 +124,16 @@ export function updateFacilityWorkspaceAnnotation(
 }
 
 export function clearFamilyWorkspace(): FamilyWorkspaceState {
-  localStorage.removeItem(FAMILY_WORKSPACE_STORAGE_KEY);
+  if (identityWritesHeld()) {
+    queuePendingWorkspace(emptyFamilyWorkspace());
+    notifyWorkspaceChange();
+    return emptyFamilyWorkspace();
+  }
+  const accountId = activeAccountPartition();
+  if (accountId) {
+    writeAccountWorkspace(accountId, emptyFamilyWorkspace());
+    writeAccountUpdatedAt(accountId, nowIso());
+  } else localStorage.removeItem(FAMILY_WORKSPACE_STORAGE_KEY);
   notifyWorkspaceChange();
   return emptyFamilyWorkspace();
 }
@@ -106,14 +141,22 @@ export function clearFamilyWorkspace(): FamilyWorkspaceState {
 export function subscribeFamilyWorkspace(onStoreChange: () => void): () => void {
   window.addEventListener("storage", onStoreChange);
   window.addEventListener("sth-family-workspace", onStoreChange);
+  window.addEventListener("sth-my-senior-store", onStoreChange);
   return () => {
     window.removeEventListener("storage", onStoreChange);
     window.removeEventListener("sth-family-workspace", onStoreChange);
+    window.removeEventListener("sth-my-senior-store", onStoreChange);
   };
 }
 
 export function familyWorkspaceSnapshot(): string {
-  return localStorage.getItem(FAMILY_WORKSPACE_STORAGE_KEY) ?? "";
+  try {
+    const accountId = activeAccountPartition();
+    if (accountId) return serializeFamilyWorkspace(readAccountWorkspace(accountId));
+    return serializeFamilyWorkspace(readGuestWorkspace());
+  } catch {
+    return "";
+  }
 }
 
 export function familyWorkspaceCount(): number {
@@ -122,6 +165,10 @@ export function familyWorkspaceCount(): number {
 
 export function isFacilityInWorkspace(ccn: string): boolean {
   return workspaceCcns(readFamilyWorkspace()).includes(ccn.trim().toUpperCase());
+}
+
+export function parseFamilyWorkspaceRaw(raw: string | null): FamilyWorkspaceState {
+  return parseFamilyWorkspace(raw);
 }
 
 export type { FamilyWorkspaceEntry, FamilyWorkspaceState, QuoteCadence, ResearchStage };

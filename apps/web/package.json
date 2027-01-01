@@ -8,6 +8,7 @@
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --configLoader runner && node scripts/assert-visual-008.mjs",
+    "test:my-senior": "vitest run --configLoader runner src/lib/my-senior/shared-browser-privacy.test.ts src/lib/my-senior/account-runtime.test.ts src/lib/my-senior/account-workspace.test.ts src/lib/my-senior/central-return.test.ts src/lib/my-senior/dashboard-viewer.test.ts src/lib/my-senior/network-handoff-health.test.ts src/lib/my-senior/sync.test.ts src/lib/my-senior/auth-constants.test.ts src/lib/my-senior/workspace-tombstone.test.ts src/lib/my-senior/account-deletion.test.ts src/lib/supabase/config.test.ts",
     "assert:visual": "node scripts/assert-visual-008.mjs",
     "pilot:identity": "tsx --conditions=react-server --tsconfig tsconfig.json scripts/facility-identity-pilot.ts",
     "pilot:resolver-v2": "tsx --conditions=react-server --tsconfig tsconfig.json scripts/resolver-v2-retest.ts"
@@ -15,6 +16,8 @@
   "dependencies": {
     "@care/domain": "*",
     "@care/ui": "*",
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.121.0",
     "@vercel/analytics": "^2.0.1",
     "next": "^16.3.1",
     "pg": "^8.23.0",
