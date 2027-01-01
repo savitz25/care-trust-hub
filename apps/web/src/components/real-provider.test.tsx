@@ -1,5 +1,6 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it } from "vitest";
+import { listSavedFacilities } from "@/lib/my-trusthub/saved-store";
 import type {
   CareProviderDetail,
   CareProviderSearchResult,
@@ -8,6 +9,10 @@ import type {
 } from "@/server/care/types";
 import { CmsStarRating, RealProviderCard, RealSourceDisclosure } from "./real-provider";
 import { RealProviderDetail } from "./real-provider-detail";
+
+beforeEach(() => {
+  localStorage.clear();
+});
 
 const source = {
   sourceOrganization: "Centers for Medicare & Medicaid Services (CMS)",
@@ -189,10 +194,11 @@ describe("real provider presentation", () => {
       "href",
       "/methodology#cms-ratings",
     );
-    expect(screen.getByRole("link", { name: "Save to shortlist" })).toHaveAttribute(
-      "href",
-      "/shortlist",
-    );
+    const shortlistSave = screen.getByRole("button", { name: "Save to shortlist" });
+    fireEvent.click(shortlistSave);
+    expect(listSavedFacilities()).toEqual([detailProvider.ccn]);
+    expect(shortlistSave).toHaveAttribute("data-shortlist-save", "saved");
+    expect(shortlistSave).toHaveTextContent("Saved");
     expect(
       screen.queryByRole("link", { name: /Build questions for this facility/i }),
     ).not.toBeInTheDocument();

@@ -117,6 +117,14 @@ export function SiteHeader() {
             <a href={MY_TRUSTHUB_ACCOUNT_URL} className="th-btn-secondary">
               My TrustHub account
             </a>
+            <Link
+              href="/my-senior"
+              prefetch={false}
+              className={`th-nav-link${navActive("/my-senior", pathname) ? " is-active" : ""}`}
+              aria-current={navActive("/my-senior", pathname) ? "page" : undefined}
+            >
+              My Senior
+            </Link>
             <Link href="/shortlist" prefetch={false} className="th-btn-primary">
               Shortlist
             </Link>
@@ -186,6 +194,14 @@ export function SiteHeader() {
             >
               My TrustHub account
             </a>
+            <Link
+              href="/my-senior"
+              className="th-drawer-link"
+              aria-current={navActive("/my-senior", pathname) ? "page" : undefined}
+              onClick={() => setOpen(false)}
+            >
+              My Senior
+            </Link>
             <Link
               href="/shortlist"
               className="th-btn-primary th-drawer-cta"

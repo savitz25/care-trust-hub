@@ -11,12 +11,19 @@ export function RealShortlistWorkspace({
   candidates: CareProviderSearchResult[];
   submittedNames: string[];
 }) {
-  const [selected, setSelected] = useState<string[]>(() => {
-    if (typeof window === "undefined") return [];
-    return listSavedFacilities();
-  });
+  // Keep the first server and client render identical. Browser storage is read
+  // only after mount so a saved list cannot trigger React hydration error #418.
+  const [selected, setSelected] = useState<string[]>([]);
   useEffect(() => {
-    const refresh = () => setSelected(listSavedFacilities());
+    const refresh = () => {
+      const next = listSavedFacilities();
+      setSelected((current) =>
+        current.length === next.length && current.every((ccn, index) => ccn === next[index])
+          ? current
+          : next,
+      );
+    };
+    refresh();
     window.addEventListener("sth-my-senior-store", refresh);
     window.addEventListener("care-public-shortlist-change", refresh);
     return () => {
@@ -24,17 +31,15 @@ export function RealShortlistWorkspace({
       window.removeEventListener("care-public-shortlist-change", refresh);
     };
   }, []);
-  useEffect(() => {
-    replaceSavedFacilities(selected);
-  }, [selected]);
-  const toggle = (ccn: string) =>
-    setSelected((current) =>
-      current.includes(ccn)
-        ? current.filter((item) => item !== ccn)
-        : current.length < 10
-          ? [...current, ccn]
-          : current,
-    );
+  const toggle = (ccn: string) => {
+    const next = selected.includes(ccn)
+      ? selected.filter((item) => item !== ccn)
+      : selected.length < 10
+        ? [...selected, ccn]
+        : selected;
+    setSelected(next);
+    replaceSavedFacilities(next);
+  };
   const compare = selected.slice(0, 3).join(",");
   const selectedCandidates = useMemo(
     () => candidates.filter((item) => selected.includes(item.ccn)),

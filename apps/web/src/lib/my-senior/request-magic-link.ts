@@ -12,6 +12,25 @@ export type RequestMagicLinkResult =
   | { ok: true; delivery: "supabase"; emailRedirectTo: string }
   | { ok: false; status: number; error: string; missingEnv?: string[] };
 
+export const MAGIC_LINK_RATE_LIMIT_MESSAGE =
+  "Too many email requests. Please wait a few minutes and try again.";
+
+export function isMagicLinkRateLimitError(
+  error: { message?: string; status?: number; code?: string } | null | undefined,
+): boolean {
+  if (!error) return false;
+  if (error.status === 429) return true;
+  const code = (error.code || "").toLowerCase();
+  if (code.includes("rate_limit") || code.includes("over_email_send_rate_limit")) return true;
+  const message = (error.message || "").toLowerCase();
+  return (
+    message.includes("too many") ||
+    message.includes("rate limit") ||
+    message.includes("email rate") ||
+    (message.includes("rate") && message.includes("email"))
+  );
+}
+
 export async function requestMagicLink(
   emailRaw: string,
   nextRaw?: string | null,
@@ -55,8 +74,8 @@ export async function requestMagicLink(
       return {
         ok: false,
         status: 500,
-        error: error.message.includes("rate")
-          ? "Too many sign-in emails recently. Please wait and try again."
+        error: isMagicLinkRateLimitError(error)
+          ? MAGIC_LINK_RATE_LIMIT_MESSAGE
           : "Could not send the sign-in link. Please try again shortly.",
       };
     }
