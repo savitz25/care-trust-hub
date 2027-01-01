@@ -16,6 +16,7 @@ import { StructuredData } from "@/components/structured-data";
 import { PrivacyAnalytics } from "@/components/privacy-analytics";
 import { PosthogRoot } from "@/components/analytics/posthog-root";
 import { SiteHeader } from "@/components/site-header";
+import { MySeniorProvider } from "@/components/my-senior/my-senior-provider";
 import "./globals.css";
 
 const inter = Inter({
@@ -51,50 +52,52 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
         <a className="skip-link" href="#main-content">
           Skip to content
         </a>
-        <SiteHeader />
-        <main id="main-content" tabIndex={-1}>
-          {isPublicLaunchEnabled() && (
-            <StructuredData
-              value={{
-                "@context": "https://schema.org",
-                "@graph": [
-                  {
-                    "@type": "Organization",
-                    "@id": `${productionOrigin.href}#organization`,
-                    name: brand.publicName,
-                    url: productionOrigin.href,
-                    email: brand.publicContactEmail,
-                    logo: new URL("/brand/senior-trust-hub-logo.svg", productionOrigin).href,
-                    parentOrganization: {
+        <MySeniorProvider>
+          <SiteHeader />
+          <main id="main-content" tabIndex={-1}>
+            {isPublicLaunchEnabled() && (
+              <StructuredData
+                value={{
+                  "@context": "https://schema.org",
+                  "@graph": [
+                    {
                       "@type": "Organization",
-                      "@id": "https://www.asktrusthub.com/#organization",
-                      name: brand.networkName,
-                      url: "https://www.asktrusthub.com",
+                      "@id": `${productionOrigin.href}#organization`,
+                      name: brand.publicName,
+                      url: productionOrigin.href,
+                      email: brand.publicContactEmail,
+                      logo: new URL("/brand/senior-trust-hub-logo.svg", productionOrigin).href,
+                      parentOrganization: {
+                        "@type": "Organization",
+                        "@id": "https://www.asktrusthub.com/#organization",
+                        name: brand.networkName,
+                        url: "https://www.asktrusthub.com",
+                      },
                     },
-                  },
-                  {
-                    "@type": "WebSite",
-                    "@id": `${productionOrigin.href}#website`,
-                    name: brand.publicName,
-                    url: productionOrigin.href,
-                    publisher: { "@id": `${productionOrigin.href}#organization` },
-                  },
-                ],
-              }}
-            />
-          )}
-          {children}
-        </main>
-        <Footer
-          philosophy={brand.philosophy}
-          networkName={brand.networkName}
-          productName={brand.publicName}
-          networkLinks={NETWORK_HUBS}
-          standardUrl={ASK_NETWORK_STANDARD_URL}
-          ownershipLine={ASK_NETWORK_OWNERSHIP_SHORT}
-          contactEmail={brand.publicContactEmail}
-        />
-        <PrivacyAnalytics />
+                    {
+                      "@type": "WebSite",
+                      "@id": `${productionOrigin.href}#website`,
+                      name: brand.publicName,
+                      url: productionOrigin.href,
+                      publisher: { "@id": `${productionOrigin.href}#organization` },
+                    },
+                  ],
+                }}
+              />
+            )}
+            {children}
+          </main>
+          <Footer
+            philosophy={brand.philosophy}
+            networkName={brand.networkName}
+            productName={brand.publicName}
+            networkLinks={NETWORK_HUBS}
+            standardUrl={ASK_NETWORK_STANDARD_URL}
+            ownershipLine={ASK_NETWORK_OWNERSHIP_SHORT}
+            contactEmail={brand.publicContactEmail}
+          />
+          <PrivacyAnalytics />
+        </MySeniorProvider>
       </body>
     </html>
   );

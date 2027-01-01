@@ -2,8 +2,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type { CareProviderSearchResult } from "@/server/care/types";
 import { RealProviderCard } from "@/components/real-provider";
+import { listSavedFacilities, replaceSavedFacilities } from "@/lib/my-trusthub/saved-store";
 
-const STORAGE_KEY = "care-public-shortlist-v1";
 export function RealShortlistWorkspace({
   candidates,
   submittedNames,
@@ -13,15 +13,10 @@ export function RealShortlistWorkspace({
 }) {
   const [selected, setSelected] = useState<string[]>(() => {
     if (typeof window === "undefined") return [];
-    try {
-      const value = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]");
-      if (Array.isArray(value))
-        return value.filter((item) => typeof item === "string").slice(0, 10);
-    } catch {}
-    return [];
+    return listSavedFacilities();
   });
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(selected));
+    replaceSavedFacilities(selected);
   }, [selected]);
   const toggle = (ccn: string) =>
     setSelected((current) =>

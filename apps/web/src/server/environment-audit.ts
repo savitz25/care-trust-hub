@@ -17,6 +17,7 @@ const VARIABLES = [
   ["GOOGLE_PLACES_API_KEY", "server-only", "required"],
   ["SUPABASE_SERVICE_ROLE_KEY", "server-only", "legacy-valid"],
   ["NEXT_PUBLIC_SUPABASE_ANON_KEY", "public", "legacy-valid"],
+  ["NEXT_PUBLIC_SUPABASE_URL", "public", "optional"],
   ["NEXT_PUBLIC_SITE_URL", "public", "required"],
   ["CARE_ENABLE_PUBLIC_LAUNCH", "server-only", "required"],
   ["CARE_ENABLE_REAL_PROVIDER_UI", "server-only", "required"],

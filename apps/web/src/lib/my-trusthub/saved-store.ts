@@ -1,36 +1,47 @@
 /**
  * Device Save for CMS facility profiles.
  *
- * This is the existing public shortlist ("care-public-shortlist-v1": an array
- * of CMS CCNs, at most ten) that "Save to shortlist" on result cards and the
- * /shortlist page already use. The profile Save toggle reads and writes the
- * same list, so there is one saved list on the device, not two. It holds CCNs
- * only: no account, no name, no notes. It never starts a Watch and never
- * touches the Family Workspace.
+ * Guest research stays on "care-public-shortlist-v1": an array of CMS CCNs,
+ * at most ten. Signed-in research stays on care-public-shortlist-v1:user:{uuid}.
+ * Sign-out hides the account key and does not delete guest research.
  */
-export const SAVED_STORAGE_KEY = "care-public-shortlist-v1";
+import { activeAccountPartition } from "@/lib/my-senior/device-partition";
+import {
+  parseShortlist,
+  readAccountShortlist,
+  readGuestShortlist,
+  writeAccountShortlist,
+  writeGuestShortlist,
+} from "@/lib/my-senior/session-storage";
+import { notifySeniorStoreChange } from "@/lib/my-senior/storage";
+import { SAVED_MAX, SHORTLIST_GUEST_KEY } from "@/lib/my-senior/types";
+
+export const SAVED_STORAGE_KEY = SHORTLIST_GUEST_KEY;
 export const SAVED_CHANGE_EVENT = "care-public-shortlist-change";
-export const SAVED_MAX = 10;
+export { SAVED_MAX };
 const CCN = /^[A-Z0-9]{6}$/;
 
 function read(): string[] {
   try {
-    const parsed = JSON.parse(localStorage.getItem(SAVED_STORAGE_KEY) ?? "[]");
-    return Array.isArray(parsed)
-      ? [...new Set(parsed.filter((item): item is string => typeof item === "string"))].slice(
-          0,
-          SAVED_MAX,
-        )
-      : [];
+    const accountId = activeAccountPartition();
+    if (accountId) return readAccountShortlist(accountId);
+    return readGuestShortlist();
   } catch {
     return [];
   }
 }
+
 function write(ccns: string[]): boolean {
   try {
-    localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(ccns));
-    window.dispatchEvent(new Event(SAVED_CHANGE_EVENT));
-    return true;
+    const accountId = activeAccountPartition();
+    if (accountId) {
+      const ok = writeAccountShortlist(accountId, ccns);
+      if (ok) notifySeniorStoreChange();
+      return ok;
+    }
+    const ok = writeGuestShortlist(ccns);
+    if (ok) notifySeniorStoreChange();
+    return ok;
   } catch {
     return false;
   }
@@ -54,4 +65,8 @@ export function saveFacility(ccn: string): SaveResult {
 export function unsaveFacility(ccn: string): boolean {
   const current = read();
   return !current.includes(ccn) || write(current.filter((item) => item !== ccn));
+}
+
+export function replaceSavedFacilities(ccns: string[]): boolean {
+  return write(parseShortlist(JSON.stringify(ccns)));
 }
