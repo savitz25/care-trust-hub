@@ -68,6 +68,7 @@ describe("Senior My TrustHub account navigation", () => {
     expect(links[0].tabIndex).toBe(0);
     links[0].focus();
     expect(links[0]).toHaveFocus();
+    expect(header.getByRole("link", { name: "My Senior" })).toHaveAttribute("href", "/my-senior");
     expect(header.getByRole("link", { name: "Shortlist" })).toHaveAttribute("href", "/shortlist");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: ACCOUNT_NAME })).toHaveLength(1);
@@ -85,6 +86,7 @@ describe("Senior My TrustHub account navigation", () => {
     links[0].focus();
     expect(links[0]).toHaveFocus();
     for (const [name, href] of [
+      ["My Senior", "/my-senior"],
       ["Shortlist", "/shortlist"],
       ["Find care", "/search"],
       ["Compare", "/compare"],

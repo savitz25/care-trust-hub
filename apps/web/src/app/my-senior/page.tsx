@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { AuthCallbackError } from "@/components/my-senior/auth-callback-error";
 import { GuestSeniorHq } from "@/components/my-senior/guest-senior-hq";
 import { ReturnToMyTrustHub } from "@/components/my-senior/return-to-my-trusthub";
 import { brand } from "@/config/brand";
@@ -12,7 +13,12 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function MySeniorPage() {
+export default async function MySeniorPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ auth?: string }>;
+}) {
+  const authFailed = (await searchParams).auth === "error";
   return (
     <div className="page-shell narrow-shell">
       <header className="page-intro">
@@ -25,6 +31,7 @@ export default function MySeniorPage() {
           {brand.philosophy}
         </p>
       </header>
+      <AuthCallbackError failed={authFailed} />
       <Suspense fallback={null}>
         <ReturnToMyTrustHub />
       </Suspense>

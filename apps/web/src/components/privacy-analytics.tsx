@@ -1,16 +1,4 @@
-"use client";
-
-import { Analytics } from "@vercel/analytics/next";
-
+/** Senior product analytics stay off. This mount point intentionally renders nothing. */
 export function PrivacyAnalytics() {
-  return (
-    <Analytics
-      beforeSend={(event) => {
-        const url = new URL(event.url);
-        url.search = "";
-        url.hash = "";
-        return { ...event, url: url.href };
-      }}
-    />
-  );
+  return null;
 }

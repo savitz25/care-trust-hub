@@ -369,7 +369,7 @@ export function RealProviderDetail({
             </Link>
             <SaveFacilityToggle ccn={provider.ccn} name={provider.providerName} />
             <Link className="button button--secondary" href="/shortlist">
-              Save to shortlist
+              View shortlist
             </Link>
             <PrintButton />
           </div>

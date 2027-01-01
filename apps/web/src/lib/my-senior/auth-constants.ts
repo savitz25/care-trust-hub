@@ -7,13 +7,21 @@ export const HUB_CANONICAL_ORIGIN = productionOrigin.origin;
 const HUB_HOST_FRAGMENT = "seniortrusthub.com";
 
 export function resolveSiteOrigin(request?: Request | null): string {
-  if (request && process.env.NODE_ENV === "development") {
+  if (request) {
     const hostRaw = (request.headers.get("x-forwarded-host") || request.headers.get("host") || "")
       .split(",")[0]
       .trim()
       .toLowerCase();
-    if (hostRaw.startsWith("localhost") || hostRaw.startsWith("127.0.0.1")) {
+    if (
+      process.env.NODE_ENV === "development" &&
+      (hostRaw.startsWith("localhost") || hostRaw.startsWith("127.0.0.1"))
+    ) {
       const proto = (request.headers.get("x-forwarded-proto") || "http").split(",")[0].trim();
+      return `${proto}://${hostRaw}`.replace(/\/$/, "");
+    }
+    // Preview deployments must keep auth redirects on the preview origin.
+    if (hostRaw.endsWith(".vercel.app")) {
+      const proto = (request.headers.get("x-forwarded-proto") || "https").split(",")[0].trim();
       return `${proto}://${hostRaw}`.replace(/\/$/, "");
     }
   }

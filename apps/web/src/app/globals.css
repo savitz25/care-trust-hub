@@ -4174,3 +4174,32 @@ html {
   overflow: hidden;
   white-space: nowrap;
 }
+.senior-account-email,
+#senior-account-email {
+  scroll-margin-top: calc(var(--th-header-mobile) + 16px);
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .senior-account-email,
+  #senior-account-email {
+    scroll-margin-top: calc(var(--th-header-tablet) + 16px);
+  }
+}
+@media (min-width: 1024px) {
+  .senior-account-email,
+  #senior-account-email {
+    scroll-margin-top: calc(var(--th-header-desktop) + 16px);
+  }
+}
+.shortlist-saved-list {
+  display: grid;
+  gap: 12px;
+  padding: 0;
+  list-style: none;
+}
+.shortlist-saved-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  justify-content: space-between;
+}
