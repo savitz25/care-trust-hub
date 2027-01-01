@@ -30,7 +30,6 @@ import { RealDataNotice } from "./evidence";
 import { facilityInterviewBuilderHref } from "./interview-builder-bridge";
 import { WorkspaceAddButton } from "./workspace-add-button";
 import { SaveFacilityToggle } from "./save-facility-toggle";
-import { ShortlistButton } from "./shortlist-button";
 import { NhProfileIntelligence } from "./nh-profile-intelligence";
 import { CMS_RATINGS_HREF, CORRECTIONS_HREF } from "./repeated-evidence-links";
 import { NjProfileEvidenceModule } from "./nj-profile-evidence";
@@ -369,7 +368,9 @@ export function RealProviderDetail({
               Compare
             </Link>
             <SaveFacilityToggle ccn={provider.ccn} name={provider.providerName} />
-            <ShortlistButton ccn={provider.ccn} />
+            <Link className="button button--secondary" href="/shortlist">
+              View shortlist
+            </Link>
             <PrintButton />
           </div>
         </header>

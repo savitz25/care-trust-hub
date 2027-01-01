@@ -160,6 +160,7 @@ export function GuestSeniorHq() {
             Email
             <input
               id="senior-account-email"
+              className="senior-account-email"
               name="email"
               type="email"
               autoComplete="username"

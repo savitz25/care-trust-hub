@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sanitizePostLoginPath } from "./auth-constants";
+import { resolveSiteOrigin, sanitizePostLoginPath } from "./auth-constants";
 import { parseShortlist } from "./session-storage";
 import { replaceStateFromRemote, setMySeniorStorageIdentity } from "./storage";
 import { handleSeniorAuthIdentity } from "./account-tab";
@@ -14,6 +14,17 @@ describe("auth path sanitizer", () => {
     expect(sanitizePostLoginPath("/shortlist/..//evil.com")).toBe("/my-senior");
     expect(sanitizePostLoginPath("//evil.com")).toBe("/my-senior");
     expect(sanitizePostLoginPath("/my-senior")).toBe("/my-senior");
+  });
+
+  it("keeps preview auth redirects on the preview vercel.app origin", () => {
+    const request = new Request("https://care-trust-preview.vercel.app/auth/callback", {
+      headers: {
+        host: "care-trust-preview.vercel.app",
+        "x-forwarded-host": "care-trust-preview.vercel.app",
+        "x-forwarded-proto": "https",
+      },
+    });
+    expect(resolveSiteOrigin(request)).toBe("https://care-trust-preview.vercel.app");
   });
 });
 

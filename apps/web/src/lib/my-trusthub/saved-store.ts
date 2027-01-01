@@ -76,6 +76,12 @@ export function unsaveFacility(ccn: string): boolean {
   return !current.includes(ccn) || write(current.filter((item) => item !== ccn));
 }
 
+/** Re-read storage at write time and add or remove only this CCN. */
+export function toggleSavedFacility(ccn: string): SaveResult | "removed" {
+  if (read().includes(ccn)) return unsaveFacility(ccn) ? "removed" : "unavailable";
+  return saveFacility(ccn);
+}
+
 export function replaceSavedFacilities(ccns: string[]): boolean {
   return write(parseShortlist(JSON.stringify(ccns)));
 }

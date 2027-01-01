@@ -24,4 +24,12 @@ describe("Save to shortlist", () => {
       "saved",
     );
   });
+
+  it("re-reads storage and removes only this facility when Saved is clicked again", () => {
+    saveFacility("015009");
+    saveFacility("055223");
+    render(<ShortlistButton ccn="015009" />);
+    fireEvent.click(screen.getByRole("button", { name: "Saved" }));
+    expect(listSavedFacilities()).toEqual(["055223"]);
+  });
 });

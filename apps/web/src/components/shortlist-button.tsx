@@ -1,7 +1,11 @@
 "use client";
 import { useSyncExternalStore } from "react";
 import { captureTrustEvent } from "@/lib/analytics/trusthub";
-import { SAVED_CHANGE_EVENT, isFacilitySaved, saveFacility } from "@/lib/my-trusthub/saved-store";
+import {
+  SAVED_CHANGE_EVENT,
+  isFacilitySaved,
+  toggleSavedFacility,
+} from "@/lib/my-trusthub/saved-store";
 
 function subscribeSaved(onChange: () => void) {
   window.addEventListener(SAVED_CHANGE_EVENT, onChange);
@@ -20,17 +24,19 @@ export function ShortlistButton({ ccn }: { ccn: string }) {
     () => isFacilitySaved(ccn),
     () => false,
   );
-  const save = () => {
-    const outcome = saveFacility(ccn);
+  const toggle = () => {
+    const outcome = toggleSavedFacility(ccn);
     if (outcome === "saved" || outcome === "already_saved") {
       captureTrustEvent("profile_saved", { surface: "shortlist", success: true });
+    } else if (outcome === "removed") {
+      captureTrustEvent("profile_unsaved", { surface: "shortlist", success: true });
     }
   };
   return (
     <button
       className="button button--secondary"
       type="button"
-      onClick={save}
+      onClick={toggle}
       aria-pressed={saved}
       data-shortlist-save={saved ? "saved" : "unsaved"}
     >

@@ -194,11 +194,20 @@ describe("real provider presentation", () => {
       "href",
       "/methodology#cms-ratings",
     );
-    const shortlistSave = screen.getByRole("button", { name: "Save to shortlist" });
-    fireEvent.click(shortlistSave);
+    expect(screen.queryByRole("button", { name: "Save to shortlist" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View shortlist" })).toHaveAttribute(
+      "href",
+      "/shortlist",
+    );
+    const save = screen.getByRole("button", { name: `Save ${detailProvider.providerName}` });
+    fireEvent.click(save);
     expect(listSavedFacilities()).toEqual([detailProvider.ccn]);
-    expect(shortlistSave).toHaveAttribute("data-shortlist-save", "saved");
-    expect(shortlistSave).toHaveTextContent("Saved");
+    expect(screen.getByRole("button", { name: /Saved: Mapped Provider/ })).toHaveTextContent(
+      "Saved",
+    );
+    expect(screen.getAllByRole("button", { name: /Saved/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: /Saved: Mapped Provider/ }));
+    expect(listSavedFacilities()).toEqual([]);
     expect(
       screen.queryByRole("link", { name: /Build questions for this facility/i }),
     ).not.toBeInTheDocument();
