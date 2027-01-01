@@ -4,7 +4,11 @@ import {
   readFamilyWorkspace,
   updateFacilityWorkspaceAnnotation,
 } from "@/components/family-workspace-storage";
-import { listSavedFacilities, saveFacility } from "@/lib/my-trusthub/saved-store";
+import {
+  listSavedFacilities,
+  replaceSavedFacilities,
+  saveFacility,
+} from "@/lib/my-trusthub/saved-store";
 import {
   handleSeniorAuthIdentity,
   rememberReleasedAccount,
@@ -203,6 +207,65 @@ describe("shared-browser privacy", () => {
     expect(readFamilyWorkspace().entries).toEqual([]);
     expect(localStorage.getItem(SHORTLIST_GUEST_KEY) ?? "").not.toContain("015009");
     expect(localStorage.getItem(WORKSPACE_GUEST_KEY) ?? "").not.toContain("Pending tab note");
+  });
+
+  it("pending-window reads return the current guest snapshot", () => {
+    handleSeniorAuthIdentity(null);
+    saveFacility("155805");
+    saveFacility("055223");
+    addFacilityToWorkspace("155805");
+    updateFacilityWorkspaceAnnotation("155805", { notes: "guest note keep" });
+    sessionStorage.clear();
+    clearPendingWrites();
+    setMySeniorStorageIdentity(null);
+    markIdentityCheckPending();
+    expect(listSavedFacilities()).toEqual(["155805", "055223"]);
+    expect(readFamilyWorkspace().entries[0]?.notes).toBe("guest note keep");
+    expect(localStorage.getItem(SHORTLIST_GUEST_KEY)).toContain("155805");
+    expect(localStorage.getItem(WORKSPACE_GUEST_KEY)).toContain("guest note keep");
+  });
+
+  it("a pending guest save keeps existing guest shortlist order and notes", () => {
+    handleSeniorAuthIdentity(null);
+    saveFacility("155805");
+    saveFacility("055223");
+    addFacilityToWorkspace("155805");
+    updateFacilityWorkspaceAnnotation("155805", { notes: "guest note keep" });
+    sessionStorage.clear();
+    clearPendingWrites();
+    setMySeniorStorageIdentity(null);
+    markIdentityCheckPending();
+    saveFacility("015009");
+    addFacilityToWorkspace("015009");
+    updateFacilityWorkspaceAnnotation("015009", { notes: "pending note" });
+    expect(listSavedFacilities()).toEqual(["155805", "055223", "015009"]);
+    expect(readFamilyWorkspace().entries.find((entry) => entry.id === "155805")?.notes).toBe(
+      "guest note keep",
+    );
+    handleSeniorAuthIdentity(null);
+    expect(listSavedFacilities()).toEqual(["155805", "055223", "015009"]);
+    expect(JSON.parse(localStorage.getItem(SHORTLIST_GUEST_KEY) ?? "[]")).toEqual([
+      "155805",
+      "055223",
+      "015009",
+    ]);
+    const entries = readFamilyWorkspace().entries;
+    expect(entries.find((entry) => entry.id === "155805")?.notes).toBe("guest note keep");
+    expect(entries.find((entry) => entry.id === "015009")?.notes).toBe("pending note");
+  });
+
+  it("a shortlist page toggle during the pending window is queued and kept", () => {
+    handleSeniorAuthIdentity(null);
+    saveFacility("155805");
+    sessionStorage.clear();
+    clearPendingWrites();
+    setMySeniorStorageIdentity(null);
+    markIdentityCheckPending();
+    expect(replaceSavedFacilities(["155805", "015009"])).toBe(true);
+    expect(localStorage.getItem(SHORTLIST_GUEST_KEY)).toBe(JSON.stringify(["155805"]));
+    expect(listSavedFacilities()).toEqual(["155805", "015009"]);
+    handleSeniorAuthIdentity(null);
+    expect(listSavedFacilities()).toEqual(["155805", "015009"]);
   });
 
   it("a pending guest flush merges into existing guest research", () => {

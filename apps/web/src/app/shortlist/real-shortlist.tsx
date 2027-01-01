@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState } from "react";
 import type { CareProviderSearchResult } from "@/server/care/types";
 import { RealProviderCard } from "@/components/real-provider";
 import { listSavedFacilities, replaceSavedFacilities } from "@/lib/my-trusthub/saved-store";
-import { identityWritesHeld } from "@/lib/my-senior/pending-writes";
 
 export function RealShortlistWorkspace({
   candidates,
@@ -26,7 +25,6 @@ export function RealShortlistWorkspace({
     };
   }, []);
   useEffect(() => {
-    if (identityWritesHeld()) return;
     replaceSavedFacilities(selected);
   }, [selected]);
   const toggle = (ccn: string) =>

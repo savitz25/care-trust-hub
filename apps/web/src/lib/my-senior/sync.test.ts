@@ -10,7 +10,14 @@ import {
   replaceStateFromRemote,
   setMySeniorStorageIdentity,
 } from "./storage";
-import { pullMySeniorWorkspace, scheduleMySeniorCloudPush } from "./sync";
+import {
+  blockMySeniorCloudPushUntilEdit,
+  pullMySeniorWorkspace,
+  resetMySeniorCloudPushGate,
+  scheduleMySeniorCloudPush,
+} from "./sync";
+import { bumpAccountEpoch } from "./plan-owner";
+import { clearAccountPartition } from "./device-partition";
 import { SHORTLIST_GUEST_KEY, accountUpdatedAtKey } from "./types";
 
 const ACCOUNT_A = "11111111-1111-4111-8111-111111111111";
@@ -78,6 +85,7 @@ function reset() {
   clearPendingWrites();
   setMySeniorStorageIdentity(null);
   markIdentityCheckFinished();
+  resetMySeniorCloudPushGate();
   cloud.payload = null;
   cloud.clientUpdatedAt = "";
   cloud.upserts = [];
@@ -91,7 +99,7 @@ afterEach(() => {
 });
 
 describe("account cloud sync", () => {
-  it("a stale device does not overwrite a newer cloud copy", async () => {
+  it("a newer cloud copy wins over an older local copy", async () => {
     handleSeniorAuthIdentity(ACCOUNT_A);
     localStorage.setItem(accountShortlistKey(ACCOUNT_A), JSON.stringify(["155805"]));
     localStorage.setItem(accountUpdatedAtKey(ACCOUNT_A), "2026-01-01T00:00:00.000Z");
@@ -107,6 +115,25 @@ describe("account cloud sync", () => {
     expect(listSavedFacilities()).toEqual(["015009", "055223"]);
     expect(cloud.upserts).toHaveLength(0);
     expect(localStorage.getItem(SHORTLIST_GUEST_KEY)).toBeNull();
+  });
+
+  it("a newer local copy uploads over an older cloud copy", async () => {
+    handleSeniorAuthIdentity(ACCOUNT_A);
+    localStorage.setItem(accountShortlistKey(ACCOUNT_A), JSON.stringify(["155805"]));
+    localStorage.setItem(accountUpdatedAtKey(ACCOUNT_A), "2026-06-01T00:00:00.000Z");
+    cloud.payload = {
+      shortlist: ["015009"],
+      workspace: { version: "senior-family-workspace-v1", entries: [] },
+      owner: ACCOUNT_A,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    cloud.clientUpdatedAt = "2026-01-01T00:00:00.000Z";
+    const result = await pullMySeniorWorkspace(ACCOUNT_A);
+    expect(result).toBe("pushed_local");
+    expect(listSavedFacilities()).toEqual(["155805"]);
+    expect(cloud.upserts).toHaveLength(1);
+    expect(cloud.upserts[0]?.payload.shortlist).toEqual(["155805"]);
+    expect(cloud.payload?.shortlist).toEqual(["155805"]);
   });
 
   it("a new empty device restores the cloud copy", async () => {
@@ -195,5 +222,44 @@ describe("account cloud sync", () => {
     expect(cloud.upserts).toHaveLength(0);
     expect(localStorage.getItem(accountShortlistKey(ACCOUNT_B))).toContain("055223");
     expect(localStorage.getItem(accountShortlistKey(ACCOUNT_B)) ?? "").not.toContain("015009");
+  });
+
+  it("a delete drops the pending push and leaves the cloud row deleted", async () => {
+    vi.useFakeTimers();
+    handleSeniorAuthIdentity(ACCOUNT_A);
+    registerMySeniorCloudPush((userId, state) => {
+      scheduleMySeniorCloudPush(userId, state);
+    });
+    saveFacility("015009");
+    expect(cloud.upserts).toHaveLength(0);
+    cloud.payload = null;
+    cloud.clientUpdatedAt = "";
+    blockMySeniorCloudPushUntilEdit();
+    clearAccountPartition(localStorage, ACCOUNT_A);
+    bumpAccountEpoch();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(cloud.upserts).toHaveLength(0);
+    expect(cloud.payload).toBeNull();
+  });
+
+  it("a new edit after delete does push", async () => {
+    vi.useFakeTimers();
+    handleSeniorAuthIdentity(ACCOUNT_A);
+    registerMySeniorCloudPush((userId, state) => {
+      scheduleMySeniorCloudPush(userId, state);
+    });
+    saveFacility("015009");
+    cloud.payload = null;
+    cloud.clientUpdatedAt = "";
+    blockMySeniorCloudPushUntilEdit();
+    clearAccountPartition(localStorage, ACCOUNT_A);
+    bumpAccountEpoch();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(cloud.upserts).toHaveLength(0);
+    saveFacility("055223");
+    await vi.advanceTimersByTimeAsync(800);
+    expect(cloud.upserts).toHaveLength(1);
+    expect(cloud.upserts[0]?.payload.shortlist).toContain("055223");
+    expect((cloud.payload as { shortlist?: string[] } | null)?.shortlist).toContain("055223");
   });
 });

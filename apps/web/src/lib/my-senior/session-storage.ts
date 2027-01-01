@@ -29,8 +29,8 @@ import {
 import { identityCheckFinished, normalizePlanOwner } from "@/lib/my-senior/plan-owner";
 import {
   identityWritesHeld,
-  pendingWorkspaceOrEmpty,
   readPendingShortlist,
+  readPendingWorkspace,
 } from "@/lib/my-senior/pending-writes";
 
 function isBrowser(): boolean {
@@ -87,9 +87,8 @@ export function clearGuestOwnerLabels(): void {
   }
 }
 
-export function readGuestShortlist(): string[] {
+function persistedGuestShortlist(): string[] {
   if (!isBrowser()) return [];
-  if (identityWritesHeld()) return readPendingShortlist() ?? [];
   try {
     return parseShortlist(localStorage.getItem(SHORTLIST_GUEST_KEY));
   } catch {
@@ -97,14 +96,51 @@ export function readGuestShortlist(): string[] {
   }
 }
 
-export function readGuestWorkspace(): FamilyWorkspaceState {
+function persistedGuestWorkspace(): FamilyWorkspaceState {
   if (!isBrowser()) return emptyFamilyWorkspace();
-  if (identityWritesHeld()) return pendingWorkspaceOrEmpty();
   try {
     return parseFamilyWorkspace(localStorage.getItem(WORKSPACE_GUEST_KEY));
   } catch {
     return emptyFamilyWorkspace();
   }
+}
+
+function pendingAwareGuestShortlist(): string[] {
+  const guest = persistedGuestShortlist();
+  const pending = readPendingShortlist();
+  if (!pending) return guest;
+  const merged = [...guest];
+  for (const item of pending) {
+    if (!merged.includes(item) && merged.length < SAVED_MAX) merged.push(item);
+  }
+  return merged;
+}
+
+function pendingAwareGuestWorkspace(): FamilyWorkspaceState {
+  const guest = persistedGuestWorkspace();
+  const pending = readPendingWorkspace();
+  if (!pending) return guest;
+  const entries = guest.entries.map((entry) => ({ ...entry }));
+  for (const pendingEntry of pending.entries) {
+    const index = entries.findIndex(
+      (entry) => entry.kind === pendingEntry.kind && entry.id === pendingEntry.id,
+    );
+    if (index < 0) entries.push(pendingEntry);
+    else entries[index] = pendingEntry;
+  }
+  return { version: guest.version, entries };
+}
+
+export function readGuestShortlist(): string[] {
+  if (!isBrowser()) return [];
+  if (identityWritesHeld()) return pendingAwareGuestShortlist();
+  return persistedGuestShortlist();
+}
+
+export function readGuestWorkspace(): FamilyWorkspaceState {
+  if (!isBrowser()) return emptyFamilyWorkspace();
+  if (identityWritesHeld()) return pendingAwareGuestWorkspace();
+  return persistedGuestWorkspace();
 }
 
 export function readAccountShortlist(accountId: string): string[] {
@@ -191,12 +227,8 @@ export function writeAccountWorkspace(accountId: string, state: FamilyWorkspaceS
 export function readGuestState(): MySeniorState {
   return {
     version: 1,
-    shortlist: identityWritesHeld()
-      ? []
-      : parseShortlist(isBrowser() ? localStorage.getItem(SHORTLIST_GUEST_KEY) : null),
-    workspace: identityWritesHeld()
-      ? emptyFamilyWorkspace()
-      : parseFamilyWorkspace(isBrowser() ? localStorage.getItem(WORKSPACE_GUEST_KEY) : null),
+    shortlist: readGuestShortlist(),
+    workspace: readGuestWorkspace(),
     owner: identityWritesHeld() ? undefined : readGuestOwner(),
     updatedAt: "",
   };

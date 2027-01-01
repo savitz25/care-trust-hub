@@ -154,7 +154,9 @@ export function flushPendingAccountWrites(accountId: string | null): void {
     writeGuestShortlist(merged);
   }
   if (pending.workspace) {
-    writeGuestWorkspace(mergeGuestWorkspace(guest.workspace, pending.workspace, pending.workspaceTouches));
+    writeGuestWorkspace(
+      mergeGuestWorkspace(guest.workspace, pending.workspace, pending.workspaceTouches),
+    );
   }
 }
 
@@ -172,15 +174,20 @@ function mergeGuestWorkspace(
       if (entries.length < FAMILY_WORKSPACE_MAX_FACILITIES) entries.push(pendingEntry);
       continue;
     }
-    const touched = touches.get(`${pendingEntry.kind}:${pendingEntry.id}`) ?? new Set<WorkspaceField>();
+    const touched =
+      touches.get(`${pendingEntry.kind}:${pendingEntry.id}`) ?? new Set<WorkspaceField>();
     const current = entries[index];
     entries[index] = {
       ...current,
-      researchStage: touched.has("researchStage") ? pendingEntry.researchStage : current.researchStage,
+      researchStage: touched.has("researchStage")
+        ? pendingEntry.researchStage
+        : current.researchStage,
       notes: touched.has("notes") ? pendingEntry.notes : current.notes,
       visitNotes: touched.has("visitNotes") ? pendingEntry.visitNotes : current.visitNotes,
       quotedAmount: touched.has("quotedAmount") ? pendingEntry.quotedAmount : current.quotedAmount,
-      quotedCadence: touched.has("quotedCadence") ? pendingEntry.quotedCadence : current.quotedCadence,
+      quotedCadence: touched.has("quotedCadence")
+        ? pendingEntry.quotedCadence
+        : current.quotedCadence,
     };
   }
   return { version: existing.version, entries };

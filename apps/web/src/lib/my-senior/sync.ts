@@ -109,7 +109,7 @@ export async function pushMySeniorWorkspace(
   epoch: string = readAccountEpoch(),
 ): Promise<SyncPushResult> {
   if (!isOpaqueAccountId(userId)) return "skipped";
-  if (!syncStillBound(userId, epoch)) return "skipped";
+  if (pushBlockedUntilEdit || !syncStillBound(userId, epoch)) return "skipped";
 
   const supabase = createBrowserSupabaseClient();
   if (!supabase) return "skipped";
@@ -140,14 +140,36 @@ export async function pushMySeniorWorkspace(
 }
 
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
+let pushBlockedUntilEdit = false;
+
+export function cancelMySeniorCloudPush(): void {
+  if (pushTimer) {
+    clearTimeout(pushTimer);
+    pushTimer = null;
+  }
+}
+
+export function blockMySeniorCloudPushUntilEdit(): void {
+  cancelMySeniorCloudPush();
+  pushBlockedUntilEdit = true;
+}
+
+export function resetMySeniorCloudPushGate(): void {
+  if (pushTimer) {
+    clearTimeout(pushTimer);
+    pushTimer = null;
+  }
+  pushBlockedUntilEdit = false;
+}
 
 export function scheduleMySeniorCloudPush(userId: string, state: MySeniorState): void {
   if (!userId) return;
+  pushBlockedUntilEdit = false;
   const epoch = readAccountEpoch();
   if (pushTimer) clearTimeout(pushTimer);
   pushTimer = setTimeout(() => {
     pushTimer = null;
-    if (!syncStillBound(userId, epoch)) return;
+    if (pushBlockedUntilEdit || !syncStillBound(userId, epoch)) return;
     void pushMySeniorWorkspace(userId, state, epoch);
   }, 800);
 }

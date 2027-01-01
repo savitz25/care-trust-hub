@@ -14,6 +14,7 @@ import {
   markIdentityCheckPending,
 } from "@/lib/my-senior/plan-owner";
 import { flushPendingAccountWrites, setMySeniorStorageIdentity } from "@/lib/my-senior/storage";
+import { blockMySeniorCloudPushUntilEdit, cancelMySeniorCloudPush } from "@/lib/my-senior/sync";
 
 export { markIdentityCheckFinished, markIdentityCheckPending };
 
@@ -25,7 +26,10 @@ export function handleSeniorAuthIdentity(nextAccountId: string | null): {
   const previous = activeAccountPartition();
   const next = isOpaqueAccountId(nextAccountId) ? nextAccountId : null;
   const result = setMySeniorStorageIdentity(next);
-  if (previous !== next) bumpAccountEpoch();
+  if (previous !== next) {
+    cancelMySeniorCloudPush();
+    bumpAccountEpoch();
+  }
   rememberAccountPartition(next);
   markIdentityCheckFinished();
   flushPendingAccountWrites(next);
@@ -92,6 +96,7 @@ export function clearReleasedAccountMarker(): void {
 export function releaseAccountPartition(accountId: string): void {
   if (!isOpaqueAccountId(accountId) || typeof localStorage === "undefined") return;
   clearAccountPartition(localStorage, accountId);
+  blockMySeniorCloudPushUntilEdit();
   bumpAccountEpoch();
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("sth-my-senior-store"));

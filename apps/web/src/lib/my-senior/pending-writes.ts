@@ -4,11 +4,7 @@
  * must not land on the shared guest keys.
  */
 
-import {
-  emptyFamilyWorkspace,
-  type FamilyWorkspaceEntry,
-  type FamilyWorkspaceState,
-} from "@care/domain";
+import { type FamilyWorkspaceEntry, type FamilyWorkspaceState } from "@care/domain";
 import { activeAccountPartition } from "@/lib/my-senior/device-partition";
 import { identityCheckPending } from "@/lib/my-senior/plan-owner";
 
@@ -100,8 +96,4 @@ export function clearPendingWrites(): void {
   pendingShortlist = null;
   pendingWorkspace = null;
   pendingWorkspaceTouches = new Map();
-}
-
-export function pendingWorkspaceOrEmpty(): FamilyWorkspaceState {
-  return pendingWorkspace ?? emptyFamilyWorkspace();
 }

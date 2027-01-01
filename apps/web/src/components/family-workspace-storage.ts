@@ -153,7 +153,7 @@ export function familyWorkspaceSnapshot(): string {
   try {
     const accountId = activeAccountPartition();
     if (accountId) return serializeFamilyWorkspace(readAccountWorkspace(accountId));
-    return localStorage.getItem(FAMILY_WORKSPACE_STORAGE_KEY) ?? "";
+    return serializeFamilyWorkspace(readGuestWorkspace());
   } catch {
     return "";
   }
