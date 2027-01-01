@@ -18,6 +18,7 @@ import {
   isMissingDbRelation,
   isMissingIdentityColumn,
   normalizeIdentityToken,
+  seniorHandoffInvalidationCount,
   tombstoneConsumeDecision,
 } from "@/lib/my-senior/linking/linked-account-deletion";
 import type { ProductionConsumePorts } from "@/lib/my-senior/linking/specialist-identity-production";
@@ -245,8 +246,7 @@ export function productionRevocationPorts(): RevocationPorts {
         .eq("user_id", seniorUserId)
         .is("used_at", null)
         .select("id");
-      if (error) throw error;
-      return Array.isArray(data) ? data.length : 0;
+      return seniorHandoffInvalidationCount(data, error);
     },
   };
 }

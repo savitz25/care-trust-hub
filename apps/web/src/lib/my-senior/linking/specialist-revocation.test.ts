@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { supabaseAuthCookieNames } from "../../supabase/auth-cookies";
+import { seniorHandoffInvalidationCount } from "./linked-account-deletion";
 import { customerResearchDecisionFromLink, type ConsumerLinkState } from "./session-generation";
 import {
   appMetadataWriteForGoTrueMerge,
@@ -399,6 +400,51 @@ test("the same assertion jti cannot revoke twice", async () => {
   assert.equal(first.ok, true);
   assert.deepEqual(second, { ok: false, reason: "replayed", savedResearchDeleted: false });
   assert.equal(state.calls.filter((call) => call === "writeLink").length, 1);
+});
+
+test("revoke succeeds with 200 when the handoffs table is missing, and other errors still return 503", async () => {
+  const missing = harness(verifiedLink());
+  missing.ports.invalidateHandoffs = async () =>
+    seniorHandoffInvalidationCount(null, {
+      code: "PGRST205",
+      message: "Could not find the table 'public.network_auth_handoffs' in the schema cache",
+    });
+  const missingResult = await executeSpecialistRevocationFromRequest({
+    body: {},
+    verifier: async () => ({ ok: true, command: command({ jti: "missing-handoffs" }) }),
+    ports: missing.ports,
+  });
+  assert.equal(missingResult.status, 200);
+  assert.equal(missingResult.body.ok, true);
+  assert.equal(missingResult.body.reason, "revoked");
+
+  const postgresMissing = harness(verifiedLink());
+  postgresMissing.ports.invalidateHandoffs = async () =>
+    seniorHandoffInvalidationCount(null, {
+      code: "42P01",
+      message: 'relation "public.network_auth_handoffs" does not exist',
+    });
+  const postgresResult = await executeSpecialistRevocationFromRequest({
+    body: {},
+    verifier: async () => ({ ok: true, command: command({ jti: "missing-handoffs-pg" }) }),
+    ports: postgresMissing.ports,
+  });
+  assert.equal(postgresResult.status, 200);
+
+  const other = harness(verifiedLink());
+  other.ports.invalidateHandoffs = async () =>
+    seniorHandoffInvalidationCount(null, {
+      code: "42501",
+      message: "permission denied for table network_auth_handoffs",
+    });
+  const otherResult = await executeSpecialistRevocationFromRequest({
+    body: {},
+    verifier: async () => ({ ok: true, command: command({ jti: "handoff-denied" }) }),
+    ports: other.ports,
+  });
+  assert.equal(otherResult.status, 503);
+  assert.equal(otherResult.body.ok, false);
+  assert.equal(otherResult.body.reason, "handoff_failed");
 });
 
 test("a missing production verifier does not call revocation ports", async () => {

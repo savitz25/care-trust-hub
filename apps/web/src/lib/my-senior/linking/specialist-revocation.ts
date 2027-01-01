@@ -286,6 +286,7 @@ function httpStatus(reason: RevocationFailure): number {
   if (reason === "claims_rejected") return 400;
   if (reason === "replayed" || reason === "link_revoked") return 403;
   if (reason === "link_missing") return 404;
+  if (reason === "handoff_failed") return 503;
   return 409;
 }
 

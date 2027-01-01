@@ -118,6 +118,22 @@ export function isMissingDbRelation(
   );
 }
 
+/**
+ * Senior prod has no public.network_auth_handoffs, and the linking drafts do
+ * not create it. A missing relation is a no-op. Any other handoff error stays
+ * a failure.
+ */
+export function seniorHandoffInvalidationCount(
+  data: unknown,
+  error: { code?: string; message?: string } | null | undefined,
+): number {
+  if (error) {
+    if (isMissingDbRelation(error, "network_auth_handoffs")) return 0;
+    throw error;
+  }
+  return Array.isArray(data) ? data.length : 0;
+}
+
 export function isMissingTombstoneRpc(
   error: { code?: string; message?: string } | null | undefined,
 ): boolean {
