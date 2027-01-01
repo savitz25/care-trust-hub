@@ -966,6 +966,9 @@ test("arrive origin override is ignored in production and consume JSON redeem st
   assert.equal(errorPage.includes("Sign in to"), true);
   const proxy = readFileSync(new URL("../../../proxy.ts", import.meta.url), "utf8");
   assert.match(proxy, /api\/specialist-identity\(\?:\/\|\$\)/);
+  const nextConfig = readFileSync(new URL("../../../../next.config.ts", import.meta.url), "utf8");
+  assert.match(nextConfig, /\/api\/specialist-identity\/:path\*/);
+  assert.match(nextConfig, /Referrer-Policy[\s\S]{0,80}no-referrer/);
 });
 
 function setCookieHeaders(response: Response): string[] {
