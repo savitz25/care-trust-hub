@@ -1,10 +1,6 @@
 import { NextResponse } from "next/server";
 
-import {
-  consumeSetCookies,
-  issueConsumeSession,
-  requestCookieNames,
-} from "@/lib/my-senior/linking/specialist-identity-session";
+import { completeProductionSpecialistConsume } from "@/lib/my-senior/linking/specialist-identity-complete";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -52,40 +48,18 @@ export async function POST(request: Request) {
     const result = postSpecialistConsume(body, process.env);
     return json(result.body, result.status);
   }
-  const { productionLinkingStatus, redeemProductionSpecialistAssertion } = await import(
-    "@/lib/my-senior/linking/specialist-identity-production"
-  );
-  const gate = productionLinkingStatus(process.env);
-  if (!gate.ok) {
-    return json({ ok: false, reason: gate.reason }, gate.status);
+  const completed = await completeProductionSpecialistConsume({
+    body,
+    env: process.env,
+    cookieHeader: request.headers.get("cookie"),
+    nowMs: Date.now(),
+  });
+  if (completed.status !== 200) {
+    return json(completed.body, completed.status);
   }
-  try {
-    const { productionConsumePorts, productionSessionIssuePorts } = await import(
-      "@/lib/my-senior/linking/specialist-revocation-admin"
-    );
-    const result = await redeemProductionSpecialistAssertion(
-      body,
-      process.env,
-      productionConsumePorts(),
-      Date.now(),
-    );
-    if (result.status !== 200) {
-      return json(result.body, result.status);
-    }
-    const issued = await issueConsumeSession(result, productionSessionIssuePorts());
-    if (!issued.issued) {
-      return json({ ok: false, reason: "session_unavailable" }, 503);
-    }
-    const response = json(result.body, 200);
-    for (const cookie of consumeSetCookies({
-      status: 200,
-      incomingNames: requestCookieNames(request.headers.get("cookie")),
-      issued,
-    })) {
-      applyCookie(response, cookie.name, cookie.value, cookie.options);
-    }
-    return response;
-  } catch {
-    return json({ ok: false, reason: "identity_store_unavailable" }, 503);
+  const response = json(completed.body, 200);
+  for (const cookie of completed.cookies) {
+    applyCookie(response, cookie.name, cookie.value, cookie.options);
   }
+  return response;
 }
