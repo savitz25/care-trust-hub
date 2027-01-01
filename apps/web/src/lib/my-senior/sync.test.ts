@@ -371,6 +371,43 @@ describe("account cloud sync", () => {
     expect(cloud.upserts).toHaveLength(1);
   });
 
+  it("a partial Gate 3 deletion keeps the tombstone and blocks pushes until a later edit", async () => {
+    vi.useFakeTimers();
+    handleSeniorAuthIdentity(ACCOUNT_A);
+    registerMySeniorCloudPush((userId, state) => {
+      scheduleMySeniorCloudPush(userId, state);
+    });
+    saveFacility("015009");
+    const stale = { ...loadState(), updatedAt: "2026-06-01T00:00:00.000Z" };
+    bumpAccountEpoch();
+    const quiesce = quiesceMySeniorCloudPushForDelete();
+    await vi.advanceTimersByTimeAsync(1000);
+    await quiesce;
+    const tombstone = makeWorkspaceTombstone(ACCOUNT_A, "2026-06-01T00:00:01.000Z");
+    cloud.payload = tombstone as unknown as typeof cloud.payload;
+    cloud.clientUpdatedAt = tombstone.deletedAt;
+    // Identity tombstone succeeded, then auth-user delete failed. The workspace
+    // row still holds the payload tombstone, so a stale upsert cannot recreate
+    // the deleted research.
+    finishMySeniorCloudPushDelete();
+    const queued = await pushMySeniorWorkspace(ACCOUNT_A, stale);
+    expect(queued).toBe("skipped");
+    expect(cloud.upserts).toHaveLength(0);
+    expect((cloud.payload as { deleted?: boolean }).deleted).toBe(true);
+    expect((cloud.payload as { shortlist?: string[] }).shortlist ?? []).not.toContain("015009");
+    // Another tab does not share this tab's push gate. The tombstone still
+    // rejects a stale upsert whose client_updated_at is not newer.
+    resetMySeniorCloudPushGate();
+    const otherTab = await pushMySeniorWorkspace(ACCOUNT_A, stale);
+    expect(otherTab).toBe("skipped");
+    expect(cloud.upserts).toHaveLength(0);
+    expect((cloud.payload as { deleted?: boolean }).deleted).toBe(true);
+    saveFacility("055223");
+    await vi.advanceTimersByTimeAsync(800);
+    expect(cloud.upserts).toHaveLength(1);
+    expect(cloud.upserts[0]?.payload.shortlist).toContain("055223");
+  });
+
   it("the server guard rejects a post-delete upsert from another tab", async () => {
     handleSeniorAuthIdentity(ACCOUNT_A);
     saveFacility("015009");
